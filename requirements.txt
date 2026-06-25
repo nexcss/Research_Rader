@@ -1,0 +1,12 @@
+arxiv
+requests
+pymupdf
+sqlalchemy
+chromadb
+ollama
+apscheduler
+streamlit
+python-dotenv
+pyyaml
+pytest
+sentence-transformers
