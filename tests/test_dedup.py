@@ -1,85 +1,98 @@
-from datetime import datetime, timedelta, timezone
-from unittest.mock import Mock, patch
-
 import pytest
+from unittest.mock import Mock
+from datetime import datetime, timedelta, timezone
 
-from ingestion.dedup import DeduplicationEngine
-
+from ingestion.dedup import DeduplicationEngine, sanitise_question
 
 @pytest.fixture
-def valid_paper():
-    """Return a valid paper dict."""
+def mock_storage():
+    return Mock()
+
+@pytest.fixture
+def dedup_engine(mock_storage):
+    # Mock config.yaml to provide a consistent threshold
+    with open("config.yaml", "w") as f:
+        f.write("""
+deduplication:
+  semantic_similarity_threshold: 0.97
+  archival_age_years: 2
+""")
+    return DeduplicationEngine(mock_storage)
+
+@pytest.fixture
+def base_paper():
     return {
-        "arxiv_id": "2312.04567",
-        "title": "Test Paper Title",
-        "authors": "John Doe, Jane Smith",
-        "abstract": "This is a test abstract.",
-        "source_url": "https://arxiv.org/abs/2312.04567v1",
-        "published_date": datetime.now(timezone.utc) - timedelta(days=30),
-        "updated_date": datetime.now(timezone.utc) - timedelta(days=30),
-        "version": 1,
-        "citation_count": 0,
-        "is_archival": False,
-        "pdf_text": "",
+        "arxiv_id": "2401.00001",
+        "title": "A survey of Large Language Models",
+        "abstract": "This paper reviews the recent advances in large language models...",
+        "source_url": "https://arxiv.org/abs/2401.00001v1",
+        "published_date": datetime.now(timezone.utc).isoformat()
     }
 
+def test_exact_duplicate_rejected(dedup_engine, mock_storage, base_paper):
+    mock_storage.paper_exists.return_value = True
+    decision, reason = dedup_engine.check(base_paper)
+    assert decision == "reject"
+    assert reason == "exact_duplicate"
 
-class TestDeduplicationEngine:
-    def test_exact_duplicate(self, valid_paper):
-        """Test rejection of exact duplicate papers."""
-        mock_storage = Mock()
-        mock_storage.paper_exists.return_value = True
+def test_semantic_near_duplicate_at_097_rejected(dedup_engine, mock_storage, base_paper):
+    mock_storage.paper_exists.return_value = False
+    # ChromaDB cosine distance is 1 - similarity. So similarity of 0.975 is distance of 0.025
+    # This is less than (1 - 0.97) = 0.03
+    mock_storage.search_similar.return_value = [{"distance": 0.025}]
+    decision, reason = dedup_engine.check(base_paper)
+    assert decision == "reject"
+    assert reason == "semantic_duplicate"
 
-        dedup = DeduplicationEngine(mock_storage, similarity_threshold=0.92, archival_age_years=2)
+def test_two_different_rlhf_papers_both_accepted(dedup_engine, mock_storage):
+    mock_storage.paper_exists.return_value = False
+    
+    paper1 = {
+        "arxiv_id": "2401.00002",
+        "title": "Training with RLHF",
+        "abstract": "We use RLHF to train our model...",
+        "source_url": "https://arxiv.org/abs/2401.00002v1",
+        "published_date": datetime.now(timezone.utc).isoformat()
+    }
+    
+    paper2 = {
+        "arxiv_id": "2401.00003",
+        "title": "RLHF for Safety",
+        "abstract": "A different approach to RLHF for safety alignment...",
+        "source_url": "https://arxiv.org/abs/2401.00003v1",
+        "published_date": datetime.now(timezone.utc).isoformat()
+    }
+    
+    # Simulate that paper1 is already in the DB, and its distance to paper2 is > 0.03
+    mock_storage.search_similar.return_value = [{"distance": 0.1}]
+    decision, reason = dedup_engine.check(paper2)
+    assert decision == "accept"
+    assert reason == "new_paper"
 
-        decision, reason = dedup.check(valid_paper)
+def test_invalid_source_url_rejected(dedup_engine, mock_storage, base_paper):
+    mock_storage.paper_exists.return_value = False
+    base_paper["source_url"] = "http://my-cool-blog.com/llms-are-neat"
+    decision, reason = dedup_engine.check(base_paper)
+    assert decision == "reject"
+    assert reason == "invalid_source"
 
-        assert decision == "reject"
-        assert reason == "exact_duplicate"
-        mock_storage.paper_exists.assert_called_once_with("2312.04567")
+def test_old_paper_flagged_archival_not_dropped(dedup_engine, mock_storage, base_paper):
+    mock_storage.paper_exists.return_value = False
+    mock_storage.search_similar.return_value = [] # no semantic duplicates
+    
+    three_years_ago = datetime.now(timezone.utc) - timedelta(days=3*365)
+    base_paper["published_date"] = three_years_ago.isoformat()
 
-    def test_invalid_source(self, valid_paper):
-        """Test rejection of papers with invalid source URLs."""
-        mock_storage = Mock()
-        mock_storage.paper_exists.return_value = False
+    decision, reason = dedup_engine.check(base_paper)
+    assert decision == "archival"
+    assert reason == "old_paper"
+    assert base_paper["is_archival"] is True
 
-        valid_paper["source_url"] = "https://random-blog.com/paper"
-
-        dedup = DeduplicationEngine(mock_storage, similarity_threshold=0.92, archival_age_years=2)
-
-        decision, reason = dedup.check(valid_paper)
-
-        assert decision == "reject"
-        assert reason == "invalid_source"
-
-    def test_archival_paper(self, valid_paper):
-        """Test archival status for papers older than archival_age_years."""
-        mock_storage = Mock()
-        mock_storage.paper_exists.return_value = False
-        mock_storage.search_similar.return_value = []
-
-        # Set published_date to 3 years ago
-        valid_paper["published_date"] = datetime.now(timezone.utc) - timedelta(days=3 * 365)
-
-        dedup = DeduplicationEngine(mock_storage, similarity_threshold=0.92, archival_age_years=2)
-
-        decision, reason = dedup.check(valid_paper)
-
-        assert decision == "archival"
-        assert reason == "old_paper"
-        assert valid_paper["is_archival"] is True
-
-    def test_new_paper_accepted(self, valid_paper):
-        """Test acceptance of new papers with low semantic similarity."""
-        mock_storage = Mock()
-        mock_storage.paper_exists.return_value = False
-        # Return result with distance 0.5 (similarity = 0.5 < 0.92 threshold)
-        mock_storage.search_similar.return_value = [{"distance": 0.5}]
-
-        dedup = DeduplicationEngine(mock_storage, similarity_threshold=0.92, archival_age_years=2)
-
-        decision, reason = dedup.check(valid_paper)
-
-        assert decision == "accept"
-        assert reason == "new_paper"
-        mock_storage.search_similar.assert_called_once()
+def test_sanitise_strips_injection_characters():
+    dirty_string = "<script>alert('xss')</script> `rm -rf /`"
+    clean_string = sanitise_question(dirty_string)
+    assert "<" not in clean_string
+    assert ">" not in clean_string
+    assert "`" not in clean_string
+    assert "script" in clean_string # content should be preserved
+    assert len(clean_string.split()) < 6 # check for space normalization

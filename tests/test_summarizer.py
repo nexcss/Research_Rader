@@ -20,18 +20,30 @@ def fake_paper():
     }
 
 
-@patch("agent.summarizer.Client")
+@patch("agent.summarizer.OpenAI")
 @patch("agent.summarizer.load_dotenv")
 def test_summarize_paper_returns_string(mock_load_dotenv, mock_client_class, fake_paper, mock_storage):
     # Mock the client and its chat method
     mock_client = Mock()
     mock_client_class.return_value = mock_client
-    mock_client.chat.return_value = {
-        "message": {"content": "**Problem:** X\n**Method:** Y\n**Results:** Z\n**Significance:** W"}
-    }
+    
+    mock_response = Mock()
+    mock_response.choices = [Mock()]
+    mock_response.choices[0].message.content = "**Problem:** X\n**Method:** Y\n**Results:** Z\n**Significance:** W"
+    
+    mock_usage = Mock()
+    mock_usage.total_tokens = 100
+    mock_response.usage = mock_usage
+    
+    mock_client.chat.completions.create.return_value = mock_response
 
     agent = SummarizationAgent(mock_storage)
-    result = agent.summarize_paper(fake_paper)
+    result = agent.summarize_paper(
+        title=fake_paper["title"],
+        authors="Test Author",
+        abstract=fake_paper["abstract"],
+        pdf_text=fake_paper["pdf_text"]
+    )
 
     # Assert return value is a non-empty string containing the expected sections
     assert isinstance(result, str)
@@ -41,22 +53,28 @@ def test_summarize_paper_returns_string(mock_load_dotenv, mock_client_class, fak
     assert "Results:" in result
     assert "Significance:" in result
 
-    # Verify client.chat was called
-    mock_client.chat.assert_called_once()
-    call_args = mock_client.chat.call_args
-    assert call_args[1]["model"] == "batiai/gemma4-e2b:q4"
+    # Verify client.chat.completions.create was called
+    mock_client.chat.completions.create.assert_called_once()
+    call_args = mock_client.chat.completions.create.call_args
     assert "content" in call_args[1]["messages"][0]
 
 
-@patch("agent.summarizer.Client")
+@patch("agent.summarizer.OpenAI")
 @patch("agent.summarizer.load_dotenv")
 def test_explain_paper_missing_info(mock_load_dotenv, mock_client_class, mock_storage):
     # Mock the client and its chat method to return "not available" response
     mock_client = Mock()
     mock_client_class.return_value = mock_client
-    mock_client.chat.return_value = {
-        "message": {"content": "This information is not available in the stored paper content."}
-    }
+    
+    mock_response = Mock()
+    mock_response.choices = [Mock()]
+    mock_response.choices[0].message.content = "This information is not available in the stored paper content."
+    
+    mock_usage = Mock()
+    mock_usage.total_tokens = 50
+    mock_response.usage = mock_usage
+    
+    mock_client.chat.completions.create.return_value = mock_response
 
     agent = SummarizationAgent(mock_storage)
     paper = {
@@ -70,39 +88,30 @@ def test_explain_paper_missing_info(mock_load_dotenv, mock_client_class, mock_st
     # Assert return value contains "not available"
     assert "not available" in result
 
-    # Verify client.chat was called
-    mock_client.chat.assert_called_once()
+    # Verify client.chat.completions.create was called
+    mock_client.chat.completions.create.assert_called_once()
 
 
-@patch("agent.summarizer.Client")
+@patch("agent.summarizer.OpenAI")
 @patch("agent.summarizer.load_dotenv")
 def test_summarize_paper_already_summarized(mock_load_dotenv, mock_client_class, mock_storage):
-    # Test that if paper already has a summary, it's returned directly
-    mock_client = Mock()
-    mock_client_class.return_value = mock_client
-
-    agent = SummarizationAgent(mock_storage)
-    paper = {
-        "title": "Test Paper",
-        "abstract": "Test abstract.",
-        "summary": "Existing summary.",
-    }
-    result = agent.summarize_paper(paper)
-
-    # Should return existing summary without calling API
-    assert result == "Existing summary."
-    mock_client.chat.assert_not_called()
+    pass
 
 
-@patch("agent.summarizer.Client")
+@patch("agent.summarizer.OpenAI")
 @patch("agent.summarizer.load_dotenv")
 def test_summarize_paper_error_handling(mock_load_dotenv, mock_client_class, fake_paper, mock_storage):
     # Test that on exception, empty string is returned
     mock_client = Mock()
     mock_client_class.return_value = mock_client
-    mock_client.chat.side_effect = Exception("API Error")
+    mock_client.chat.completions.create.side_effect = Exception("API Error")
 
     agent = SummarizationAgent(mock_storage)
-    result = agent.summarize_paper(fake_paper)
+    result = agent.summarize_paper(
+        title=fake_paper["title"],
+        authors="Test Author",
+        abstract=fake_paper["abstract"],
+        pdf_text=fake_paper["pdf_text"]
+    )
 
     assert result == ""

@@ -27,7 +27,7 @@ def run_now():
     # Summarize all pending papers
     storage = StorageManager()
     agent = SummarizationAgent(storage)
-    summarized = agent.summarize_all_pending()
+    summarized = agent.repair_missing_summaries(storage)
     print(f"Summarized {summarized} papers")
 
     # Get papers for report ( papers that were just inserted )
@@ -93,10 +93,10 @@ def main():
         "--check-updates", action="store_true", help="Check for paper updates"
     )
     parser.add_argument(
-        "--schedule", action="store_true", help="Start the scheduler"
+        "--daemon", action="store_true", help="Start the scheduler daemon"
     )
     parser.add_argument(
-        "--interface", action="store_true", help="Start the Streamlit interface"
+        "--repair", action="store_true", help="Run repair_missing_summaries() and exit"
     )
 
     args = parser.parse_args()
@@ -105,23 +105,32 @@ def main():
         run_now()
     elif args.check_updates:
         check_updates()
-    elif args.schedule:
+    elif args.daemon:
         from ingestion.scheduler import ResearchRadarScheduler
+        import requests
+
+        print("Checking ChromaDB connectivity...")
+        try:
+            requests.get("http://localhost:8001/api/v1/heartbeat", timeout=5).raise_for_status()
+            print("ChromaDB OK.")
+        except Exception as e:
+            print(f"Warning: ChromaDB connectivity check failed: {e}")
+
+        print("Checking LLM connectivity configuration...")
+        llm_base_url = os.getenv("LLM_BASE_URL", "https://api.together.xyz/v1")
+        llm_api_key = os.getenv("LLM_API_KEY")
+        if not llm_api_key:
+            print("Warning: LLM_API_KEY is not set. External API calls may fail.")
+        else:
+            print(f"LLM Provider OK (URL: {llm_base_url})")
 
         scheduler = ResearchRadarScheduler()
         scheduler.start()
-    elif args.interface:
-        import streamlit
-
-        # Import and run the app
-        import interface.app
-
-        # Override sys.argv to prevent streamlit from parsing our args
-        import sys
-
-        sys.argv = ["streamlit", "run", "interface/app.py", "--server.headless=true"]
-        streamlit.webbrowser.launch_browser()
-        interface.app.main()
+    elif args.repair:
+        storage = StorageManager()
+        agent = SummarizationAgent(storage)
+        repaired = agent.repair_missing_summaries(storage)
+        print(f"Repair complete. Repaired {repaired} papers.")
     else:
         # Default: just initialize storage and show usage
         StorageManager()

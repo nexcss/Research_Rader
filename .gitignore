@@ -8,6 +8,15 @@
 *.sqlite3
 storage/radar.db
 
+# Virtual environment
+venv/
+
+# Logs
+logs/
+
+# Reports (can be regenerated)
+reports/
+
 # ChromaDB storage
 chroma_store/
 
@@ -46,3 +55,14 @@ reports/
 # Temporary files
 *.tmp
 *.temp
+
+# Added by Antigravity
+chroma_db/
+*.db-shm
+*.db-wal
+.gemini/
+*.log
+dashboard photos/
+stitch_researchradar_ai_trackera/
+node_modules/
+2026-06-25-110235-you-are-working-on-a-python-project-called-resear.txt

@@ -1,3 +1,5 @@
+import re
+
 import os
 
 import yaml
@@ -59,12 +61,8 @@ class UpdateChecker:
             for result in results:
                 try:
                     # Parse arxiv_id (bare, no version)
-                    arxiv_id = (
-                        result.entry_id.split("/abs/")[-1]
-                        .replace("v1", "")
-                        .replace("v2", "")
-                        .rstrip("v0123456789")
-                    )
+                    entry_id = result.entry_id.split("/abs/")[-1]
+                    arxiv_id = re.sub(r'v\d+$', '', entry_id)
 
                     # Parse new_version
                     version_part = result.entry_id.split("/")[-1]

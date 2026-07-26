@@ -1,29 +1,38 @@
-import fitz
-import requests
-
+import fitz, tempfile, requests, os
+from utils.logger import get_logger
 
 class PDFExtractor:
-    def __init__(self, max_pages: int = 2, max_chars: int = 3000):
-        self.max_pages = max_pages
-        self.max_chars = max_chars
+    MAX_SIZE_BYTES = 15 * 1024 * 1024  # 15MB
+    MAX_PAGES = 2
+    MAX_CHARS = 3000
+    TIMEOUT = 30
 
-    def extract(self, arxiv_id: str) -> str:
-        url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+    def __init__(self):
+        self.logger = get_logger("ingestion.pdf")
+
+    def extract(self, pdf_url: str) -> str:
         try:
-            response = requests.get(url, timeout=30)
-            if response.status_code != 200:
+            head = requests.head(pdf_url, timeout=10, allow_redirects=True)
+            size = int(head.headers.get("Content-Length", 0))
+            if size > self.MAX_SIZE_BYTES:
+                self.logger.warning(
+                    f"PDF skipped — size {size/1e6:.1f}MB exceeds "
+                    f"{self.MAX_SIZE_BYTES/1e6}MB gate: {pdf_url}")
                 return ""
-
-            doc = fitz.open(stream=response.content, filetype="pdf")
-            num_pages = min(self.max_pages, len(doc))
-            text = ""
-            for page_num in range(num_pages):
-                page = doc[page_num]
-                text += page.get_text()
-                if page_num < num_pages - 1:
-                    text += "\n"
-
-            doc.close()
-            return text[: self.max_chars]
-        except Exception:
-            return ""
+            resp = requests.get(pdf_url, timeout=self.TIMEOUT)
+            resp.raise_for_status()
+            with tempfile.NamedTemporaryFile(
+                    suffix=".pdf", delete=True) as f:
+                f.write(resp.content)
+                f.flush()
+                doc = fitz.open(f.name)
+                text = ""
+                for i, page in enumerate(doc):
+                    if i >= self.MAX_PAGES:
+                        break
+                    text += page.get_text()
+                return text[:self.MAX_CHARS]
+        except Exception as e:
+            self.logger.warning(
+                f"PDF extraction failed for {pdf_url}: {e}")
+            return ""   # always return string, never raise

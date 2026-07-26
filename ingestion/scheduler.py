@@ -114,6 +114,7 @@ class ResearchRadarScheduler:
             self._daily_ingest,
             CronTrigger.from_crontab(ingest_cron),
             id="daily_ingest",
+            max_instances=1,
             replace_existing=True,
         )
         print(f"Scheduled daily ingest at cron: {ingest_cron}")
@@ -122,6 +123,7 @@ class ResearchRadarScheduler:
             self._weekly_update,
             CronTrigger.from_crontab(update_cron),
             id="weekly_update",
+            max_instances=1,
             replace_existing=True,
         )
         print(f"Scheduled weekly update at cron: {update_cron}")

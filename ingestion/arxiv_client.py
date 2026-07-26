@@ -1,52 +1,71 @@
+import re
 import time
-
-import arxiv
-
+import requests
+import xml.etree.ElementTree as ET
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from utils.logger import get_logger
 
 class ArxivClient:
-    def search(self, query: str, max_results: int = 30, since_days: int = 7) -> list[dict]:
-        import datetime
+    def __init__(self):
+        self.logger = get_logger("ingestion.arxiv")
+        self.base_url = "http://export.arxiv.org/api/query"
+        self.ns = {
+            'atom': 'http://www.w3.org/2005/Atom',
+            'arxiv': 'http://arxiv.org/schemas/atom'
+        }
 
-        client = arxiv.Client()
-        search = arxiv.Search(
-            query=query,
-            max_results=max_results,
-            sort_by=arxiv.SortCriterion.SubmittedDate,
-        )
-
-        results = []
-        cutoff_date = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=since_days)
-
-        for result in client.results(search):
-            # Check if published date is within since_days
-            if result.published and result.published >= cutoff_date:
-                # Extract arxiv_id from entry_id
-                entry_id = result.entry_id.split("/abs/")[-1]
-                # Strip version suffix
-                arxiv_id = entry_id.rstrip("v0123456789")
-
-                # Parse version number from entry_id
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=4, max=30),
+        retry=retry_if_exception_type(requests.exceptions.RequestException)
+    )
+    def search(self, query: str, max_results: int = 30) -> list[dict]:
+        params = {
+            "search_query": query,
+            "start": 0,
+            "max_results": max_results,
+            "sortBy": "submittedDate",
+            "sortOrder": "descending"
+        }
+        try:
+            response = requests.get(self.base_url, params=params, timeout=30)
+            response.raise_for_status()
+            
+            root = ET.fromstring(response.content)
+            results = []
+            for entry in root.findall('atom:entry', self.ns):
+                arxiv_id_v = entry.find('atom:id', self.ns).text.split('/abs/')[-1]
+                arxiv_id = re.sub(r'v\d+$', '', arxiv_id_v)
                 version = 1
-                if "v" in entry_id:
+                if 'v' in arxiv_id_v:
                     try:
-                        version = int(entry_id.split("v")[-1])
-                    except ValueError:
+                        version = int(arxiv_id_v.split('v')[-1])
+                    except (ValueError, IndexError):
                         version = 1
 
                 paper_dict = {
                     "arxiv_id": arxiv_id,
-                    "title": result.title.strip(),
-                    "authors": ", ".join([a.name for a in result.authors]),
-                    "abstract": result.summary.strip(),
-                    "source_url": result.entry_id,
-                    "published_date": result.published,
-                    "updated_date": result.updated,
                     "version": version,
-                    "citation_count": 0,
-                    "is_archival": False,
-                    "pdf_text": "",
+                    "title": entry.find('atom:title', self.ns).text.strip(),
+                    "authors": ", ".join([author.find('atom:name', self.ns).text for author in entry.findall('atom:author', self.ns)]),
+                    "abstract": entry.find('atom:summary', self.ns).text.strip(),
+                    "source_url": entry.find('atom:id', self.ns).text.strip(),
+                    "pdf_url": entry.find('atom:link[@title="pdf"]', self.ns).attrib['href'],
+                    "published_date": __import__("datetime").datetime.fromisoformat(entry.find('atom:published', self.ns).text.strip().replace('Z', '+00:00')),
+                    "updated_date": __import__("datetime").datetime.fromisoformat(entry.find('atom:updated', self.ns).text.strip().replace('Z', '+00:00')),
+                    "categories": ", ".join([cat.attrib['term'] for cat in entry.findall('atom:category', self.ns)])
                 }
                 results.append(paper_dict)
-                time.sleep(3)  # Respect arXiv ToS
+            
+            self.logger.info(f"arXiv search for '{query}' found {len(results)} results.")
+            return results
+        except requests.exceptions.RequestException as e:
+            self.logger.error(f"arXiv API request failed: {e}", exc_info=True)
+            return []
+        except ET.ParseError as e:
+            self.logger.error(f"Failed to parse arXiv XML response: {e}", exc_info=True)
+            return []
+        except Exception as e:
+            self.logger.error(f"An unexpected error occurred in ArxivClient.search: {e}", exc_info=True)
+            return []
 
-        return results
