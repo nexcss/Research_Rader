@@ -65,12 +65,18 @@ def parse_args(args=None):
     parser.add_argument("--no-open", action="store_true", help="Do not automatically open web browser")
     parser.add_argument("--port-backend", type=int, default=8000, help="Port for FastAPI backend (default: 8000)")
     parser.add_argument("--port-frontend", type=int, default=3000, help="Port for React frontend (default: 3000)")
+    parser.add_argument("--test-ui", action="store_true", help="Run UI tests after starting servers and exit")
+    parser.add_argument("--deploy", action="store_true", help="Run deployment mode (starts ChromaDB, migrations, daemon, backend)")
     return parser.parse_args(args)
 
 
 def main():
     ensure_venv()
     args = parse_args()
+
+    if args.deploy:
+        args.no_frontend = True
+        args.no_open = True
 
     logs_dir = PROJECT_ROOT / "logs"
     logs_dir.mkdir(exist_ok=True)
@@ -96,6 +102,19 @@ def main():
 
     print("\n🔭 ResearchRadar Unified System Launcher")
     print("============================================")
+
+    # Deploy Phase (ChromaDB + Migrations)
+    if args.deploy:
+        print("[*] Deploy mode enabled. Starting ChromaDB and running migrations...")
+        chroma_data = PROJECT_ROOT / "chroma_data"
+        chroma_data.mkdir(exist_ok=True)
+        cmd_chroma = ["chroma", "run", "--path", str(chroma_data), "--host", "localhost", "--port", "8001"]
+        p_chroma = subprocess.Popen(cmd_chroma, cwd=PROJECT_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        processes.append(p_chroma)
+        time.sleep(5) # Wait for ChromaDB
+        print("[*] Running schema migrations...")
+        subprocess.run([python_bin, "-c", "from storage.models import Base; from storage.manager import StorageManager; Base.metadata.create_all(StorageManager().engine)"], check=True)
+        print("[✓] Schema migrations complete.")
 
     # 1. Backend Server
     if not args.no_backend:
@@ -164,6 +183,12 @@ def main():
         frontend_url = f"http://localhost:{args.port_frontend}"
         print(f"🌐 Opening {frontend_url} in your web browser...")
         webbrowser.open(frontend_url)
+
+    if args.test_ui:
+        print("\n🧪 Running Playwright UI tests...")
+        subprocess.run(["pytest", "tests/ui/test_ui_refinements.py", "-v"], cwd=PROJECT_ROOT)
+        print("✓ Tests completed.")
+        shutdown()
 
     print("💡 Press Ctrl+C at any time to stop all services.\n")
 
