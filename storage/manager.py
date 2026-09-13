@@ -3,10 +3,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import chromadb
-from sqlalchemy import create_engine, event, text
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
 
-from storage.models import Base, Paper, RunLog, TokenUsage, SavedQuery
+from storage.models import Base, Paper, RunLog, TokenUsage
 from utils.logger import get_logger
 
 

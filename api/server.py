@@ -231,7 +231,7 @@ async def summary_worker():
                 
             active_tasks[run_id]["progress"] = 100
             summary_queue.task_done()
-        except Exception as e:
+        except Exception:
             storage.update_summary(arxiv_id, "STATUS_HOLD")
             active_tasks[run_id]["status"] = f"Failed - Status Hold"
             active_tasks[run_id]["progress"] = 100

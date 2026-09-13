@@ -1,7 +1,5 @@
-import os
 import pytest
 from storage.manager import StorageManager
-from storage.models import Paper
 
 @pytest.fixture
 def storage():

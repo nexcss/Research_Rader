@@ -1,4 +1,3 @@
-import pytest
 from playwright.sync_api import expect
 
 def test_dashboard_loads(browser_page):

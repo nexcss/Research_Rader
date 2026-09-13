@@ -1,4 +1,6 @@
-import fitz, tempfile, requests, os
+import fitz
+import tempfile
+import requests
 from utils.logger import get_logger
 
 class PDFExtractor:

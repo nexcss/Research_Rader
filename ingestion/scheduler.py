@@ -8,8 +8,6 @@ from apscheduler.triggers.cron import CronTrigger
 from dotenv import load_dotenv
 
 from agent.summarizer import SummarizationAgent
-from ingestion.openalex_client import OpenAlexClient
-from ingestion.pdf_extractor import PDFExtractor
 from ingestion.pipeline import IngestionPipeline
 from ingestion.updater import UpdateChecker
 from storage.manager import StorageManager
