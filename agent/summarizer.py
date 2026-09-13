@@ -7,9 +7,9 @@ from storage.manager import StorageManager
 
 load_dotenv()
 
-MODEL = os.getenv("LLM_MODEL", "meta-llama/Llama-3-8b-chat-hf")
-LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.together.xyz/v1")
-LLM_API_KEY = os.getenv("LLM_API_KEY", "REDACTED_KEY")
+MODEL = os.getenv("LLM_MODEL", "")
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "")
+LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 
 class SummarizationAgent:
     def __init__(self, storage_manager=None):

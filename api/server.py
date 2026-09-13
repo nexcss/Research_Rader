@@ -1,8 +1,15 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from storage.manager import StorageManager
+from utils.env_check import validate_env
+
+_env_warnings = validate_env()
 
 app = FastAPI(title="ResearchRadar API")
+
+# Log any env warnings at startup
+for w in _env_warnings:
+    print(w)
 
 app.add_middleware(
     CORSMiddleware,

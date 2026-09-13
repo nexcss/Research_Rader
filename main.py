@@ -5,6 +5,8 @@ import argparse
 import os
 from datetime import datetime
 
+from utils.env_check import validate_env
+
 from agent.summarizer import SummarizationAgent
 from ingestion.pipeline import IngestionPipeline
 from ingestion.updater import UpdateChecker
@@ -82,6 +84,8 @@ def check_updates():
 
 
 def main():
+    validate_env()
+
     parser = argparse.ArgumentParser(description="ResearchRadar CLI")
     parser.add_argument(
         "--run-now", action="store_true", help="Run full ingestion + summarization"
@@ -116,13 +120,7 @@ def main():
         except Exception as e:
             print(f"Warning: ChromaDB connectivity check failed: {e}")
 
-        print("Checking LLM connectivity configuration...")
-        llm_base_url = os.getenv("LLM_BASE_URL", "https://api.together.xyz/v1")
-        llm_api_key = os.getenv("LLM_API_KEY")
-        if not llm_api_key:
-            print("Warning: LLM_API_KEY is not set. External API calls may fail.")
-        else:
-            print(f"LLM Provider OK (URL: {llm_base_url})")
+        print(f"LLM Provider OK (URL: {os.getenv('LLM_BASE_URL')})")
 
         scheduler = ResearchRadarScheduler()
         scheduler.start()
