@@ -44,19 +44,26 @@ class SummarizationAgent:
             return ""
 
     def summarize_paper(self, title: str, authors: str, abstract: str, pdf_text: str) -> str:
-        system = ("You are a research assistant. Summarize only using the provided text. "
-                  "Do not add information not in the source.")
-        user = (f"Title: {title}\n"
-                f"Authors: {authors}\n"
-                f"Abstract: {abstract}\n"
-                f"PDF Text: {pdf_text}")
+        system = (
+            "You are a strict, objective academic summarizer. Your only job is to extract exact information "
+            "from the provided text. You must NEVER hallucinate, extrapolate, or inject outside knowledge. "
+            "If information is missing, state 'Not specified'."
+        )
+        user = (
+            f"Title: {title}\n"
+            f"Authors: {authors}\n"
+            f"Abstract: {abstract}\n"
+            f"PDF Text: {pdf_text}"
+        )
         
         prompt = (
-            "Based on the provided text, generate a structured summary with four labeled sections:\n"
-            "- What problem does this paper solve? (2 sentences)\n"
-            "- What is the core method or contribution? (3 sentences)\n"
-            "- What are the key results? (2 sentences)\n"
-            "- Why does this matter for AI research? (1 sentence)"
+            "Extract and synthesize the paper's contents into exactly four labeled sections. "
+            "Adhere strictly to the sentence constraints below:\n\n"
+            "1. What problem does this paper solve? (Exactly 2 sentences detailing the background issue or gap)\n"
+            "2. What is the core method or contribution? (Exactly 3 sentences explaining the proposed solution, architecture, or methodology)\n"
+            "3. What are the key results? (Exactly 2 sentences listing the primary quantitative or qualitative outcomes)\n"
+            "4. Why does this matter for AI research? (Exactly 1 sentence on the broader impact)\n\n"
+            "Output ONLY the 4 sections. No conversational filler, no introductions."
         )
         
         full_user_prompt = f"{user}\n\n{prompt}"
@@ -68,15 +75,18 @@ class SummarizationAgent:
             return "Question was empty or contained invalid characters."
         
         system = (
-            "You are a research assistant. Answer using ONLY the "
-            "paper content provided. Cite specific claims. If the "
-            "answer is not present, say: 'This information is not "
-            "in the stored paper content.' Do not invent details."
+            "You are an analytical AI designed to answer user questions about a specific academic paper. "
+            "Your cardinal rule: You must rely EXCLUSIVELY on the provided paper text and summary. "
+            "If the answer cannot be directly derived from the provided context, you must reply exactly with: "
+            "'This information is not in the stored paper content.' Do not invent or assume details. "
+            "When answering, explicitly reference the context provided."
         )
         user = (
-            f"Paper: {paper_record['title']}\n"
+            f"<paper_context>\n"
+            f"Title: {paper_record['title']}\n"
             f"Abstract: {paper_record['abstract']}\n"
-            f"Summary on file: {paper_record.get('summary', '')}\n\n"
+            f"Summary on file: {paper_record.get('summary', '')}\n"
+            f"</paper_context>\n\n"
             f"Question: {question}"
         )
         return self._chat(system, user)
@@ -114,8 +124,12 @@ class SummarizationAgent:
             return "No new papers ingested in this run."
 
         titles = "\n".join([f"- {p['title']}" for p in papers])
-        system_prompt = "You are a research analyst. Given a list of paper titles, identify the dominant theme in 2-3 sentences."
-        user_prompt = f"Papers from {run_date}:\n{titles}"
+        system_prompt = (
+            "You are an expert research analyst. Your task is to analyze a batch of academic paper titles "
+            "and extract the single most dominant recurring theme or trend linking them together. "
+            "Keep your analysis strictly between 2 to 3 sentences. Output only the theme description without any prefixes or greetings."
+        )
+        user_prompt = f"<titles>\n{titles}\n</titles>\n\nAnalyze the above titles and output the dominant theme."
         
         theme = self._chat(system_prompt, user_prompt)
         report = f"# ResearchRadar Run Report: {run_date}\n\n"

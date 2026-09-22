@@ -2,13 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 type RunRecord = { id: string; initiated: string; operation: string; papers: number; };
 
-const MOCK_HISTORY: RunRecord[] = [
-  { id: '#RR-9942', initiated: '2023.10.24 14:22', operation: 'FULL_INGESTION', papers: 422 },
-  { id: '#RR-9941', initiated: '2023.10.24 12:05', operation: 'REPAIR_SUMMARIES', papers: 18 },
-  { id: '#RR-9940', initiated: '2023.10.23 23:59', operation: 'SCHEDULED_FETCH', papers: 1054 },
-  { id: '#RR-9939', initiated: '2023.10.23 09:12', operation: 'VECTOR_REINDEX', papers: 94221 },
-  { id: '#RR-9938', initiated: '2023.10.22 18:45', operation: 'FULL_INGESTION', papers: 12 },
-];
+
 
 const LOG_MSGS = [
   '[LOG-218] INGESTING "Attention Is All You Need"...',
@@ -24,7 +18,7 @@ export default function Pipeline() {
   const [logIdx, setLogIdx] = useState(0);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const [history, setHistory] = useState<RunRecord[]>(MOCK_HISTORY);
+  const [history, setHistory] = useState<RunRecord[]>([]);
   
   const [ingestRunId, setIngestRunId] = useState<string | null>(null);
   const [ingestProgress, setIngestProgress] = useState<number | null>(null);
@@ -37,6 +31,22 @@ export default function Pipeline() {
       .then(res => res.json())
       .then(data => setStatus(data))
       .catch(console.error);
+
+    fetch('http://localhost:8000/api/pipeline/history')
+      .then(res => res.json())
+      .then(data => {
+        if (data.history) {
+          const parsed = data.history.map((log: any) => ({
+            id: `#RUN-${log.id}`,
+            initiated: new Date(log.run_at).toLocaleString(),
+            operation: log.status,
+            papers: (log.papers_found || 0) + (log.papers_updated || 0) + (log.papers_inserted || 0) + (log.papers_skipped || 0),
+          }));
+          setHistory(parsed);
+        }
+      })
+      .catch(console.error);
+
     tickRef.current = setInterval(() => setLogIdx(i => (i + 1) % LOG_MSGS.length), 2000);
     return () => { if (tickRef.current) clearInterval(tickRef.current); };
   }, []);
@@ -75,14 +85,14 @@ export default function Pipeline() {
     fetch('http://localhost:8000/api/pipeline/run', { method: 'POST' })
       .then(res => res.json())
       .then(data => {
-        const id = data.run_id || `#RR-${Math.floor(Math.random() * 9000) + 1000}`;
+        const id = data.run_id;
         const newRun: RunRecord = {
           id: id,
           initiated: new Date().toLocaleString(),
-          operation: 'FULL_INGESTION',
-          papers: Math.floor(Math.random() * 50) + 5,
+          operation: 'FULL_INGESTION (Running)',
+          papers: 0,
         };
-        setHistory([newRun, ...history]);
+        setHistory(prev => [newRun, ...prev]);
         setIngestRunId(id);
         setIngestProgress(0);
       })
@@ -93,14 +103,14 @@ export default function Pipeline() {
     fetch('http://localhost:8000/api/pipeline/repair', { method: 'POST' })
       .then(res => res.json())
       .then(data => {
-        const id = data.run_id || `#RR-REP-${Math.floor(Math.random() * 9000) + 1000}`;
+        const id = data.run_id;
         const newRun: RunRecord = {
           id: id,
           initiated: new Date().toLocaleString(),
-          operation: 'REPAIR_SUMMARIES',
-          papers: Math.floor(Math.random() * 15) + 1,
+          operation: 'REPAIR_SUMMARIES (Running)',
+          papers: 0,
         };
-        setHistory([newRun, ...history]);
+        setHistory(prev => [newRun, ...prev]);
         setRepairRunId(id);
         setRepairProgress(0);
       })

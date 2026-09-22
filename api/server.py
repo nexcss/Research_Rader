@@ -254,18 +254,65 @@ def get_pipeline():
 @app.post("/api/pipeline/run")
 async def run_pipeline():
     run_id = f"#RR-{datetime.datetime.now().strftime('%H%M%S')}"
-    active_tasks[run_id] = {"status": "Syncing", "progress": 100}
+    active_tasks[run_id] = {"status": "Starting Ingestion...", "progress": 0}
+    
+    async def _run_pipeline_bg():
+        try:
+            from ingestion.pipeline import IngestionPipeline
+            from ingestion.updater import UpdateChecker
+            from agent.summarizer import SummarizationAgent
+            import asyncio
+            
+            active_tasks[run_id]["status"] = "Running Ingestion Pipeline..."
+            active_tasks[run_id]["progress"] = 10
+            
+            pipeline = IngestionPipeline()
+            await asyncio.to_thread(pipeline.run)
+            
+            active_tasks[run_id]["status"] = "Checking for Updates..."
+            active_tasks[run_id]["progress"] = 60
+            
+            summarizer = SummarizationAgent(storage)
+            updater = UpdateChecker(storage, summarizer)
+            await asyncio.to_thread(updater.check_for_updates)
+            
+            active_tasks[run_id]["status"] = "Completed"
+            active_tasks[run_id]["progress"] = 100
+        except Exception as e:
+            active_tasks[run_id]["status"] = f"Failed: {e}"
+            active_tasks[run_id]["progress"] = 100
+            
+    asyncio.create_task(_run_pipeline_bg())
     return {"status": "ACCEPTED", "message": "Pipeline ingestion sequence triggered.", "run_id": run_id}
 
 @app.post("/api/pipeline/repair")
 async def repair_pipeline():
     run_id = f"#RR-REP-{datetime.datetime.now().strftime('%H%M%S')}"
-    active_tasks[run_id] = {"status": "Starting Repair", "progress": 10}
-    holds = storage.get_papers_with_status_hold()
-    for paper in holds:
-        await summary_queue.put({"run_id": run_id, "arxiv_id": paper["arxiv_id"], "text": paper.get("pdf_text", "")})
+    active_tasks[run_id] = {"status": "Starting Repair...", "progress": 0}
     
-    return {"status": "ACCEPTED", "message": f"Repair sequence triggered for {len(holds)} papers.", "run_id": run_id}
+    async def _run_repair_bg():
+        try:
+            from agent.summarizer import SummarizationAgent
+            import asyncio
+            
+            active_tasks[run_id]["status"] = "Repairing Missing Summaries..."
+            active_tasks[run_id]["progress"] = 20
+            
+            summarizer = SummarizationAgent(storage)
+            await asyncio.to_thread(summarizer.repair_missing_summaries, storage)
+            
+            active_tasks[run_id]["status"] = "Completed"
+            active_tasks[run_id]["progress"] = 100
+        except Exception as e:
+            active_tasks[run_id]["status"] = f"Failed: {e}"
+            active_tasks[run_id]["progress"] = 100
+
+    asyncio.create_task(_run_repair_bg())
+    return {"status": "ACCEPTED", "message": "Repair sequence triggered.", "run_id": run_id}
+
+@app.get("/api/pipeline/history")
+def get_pipeline_history():
+    return {"history": storage.get_all_run_logs()}
 
 @app.get("/api/pipeline/progress/{run_id}")
 def get_pipeline_progress(run_id: str):
