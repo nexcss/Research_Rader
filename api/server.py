@@ -267,7 +267,7 @@ async def run_pipeline():
             active_tasks[run_id]["progress"] = 10
             
             pipeline = IngestionPipeline()
-            await asyncio.to_thread(pipeline.run)
+            await asyncio.to_thread(pipeline.run, ["deep learning", "machine learning"])
             
             active_tasks[run_id]["status"] = "Checking for Updates..."
             active_tasks[run_id]["progress"] = 60

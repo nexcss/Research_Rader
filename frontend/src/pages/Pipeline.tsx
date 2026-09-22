@@ -57,7 +57,7 @@ export default function Pipeline() {
         fetch(`http://localhost:8000/api/pipeline/progress/${encodeURIComponent(ingestRunId)}`)
           .then(res => res.json())
           .then(data => {
-            if (data.status === "Completed") {
+            if (data.status === "Completed" || data.status?.startsWith("Failed")) {
               setIngestRunId(null);
               setIngestProgress(null);
             } else {
@@ -69,7 +69,7 @@ export default function Pipeline() {
         fetch(`http://localhost:8000/api/pipeline/progress/${encodeURIComponent(repairRunId)}`)
           .then(res => res.json())
           .then(data => {
-            if (data.status === "Completed") {
+            if (data.status === "Completed" || data.status?.startsWith("Failed")) {
               setRepairRunId(null);
               setRepairProgress(null);
             } else {

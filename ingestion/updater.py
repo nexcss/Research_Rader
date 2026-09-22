@@ -22,10 +22,7 @@ class UpdateChecker:
             self.config = yaml.safe_load(f)
 
         self.arxiv_client = ArxivClient()
-        self.pdf_extractor = PDFExtractor(
-            max_pages=self.config["pipeline"]["pdf_max_pages"],
-            max_chars=self.config["pipeline"]["pdf_max_chars"],
-        )
+        self.pdf_extractor = PDFExtractor()
         self.openalex_client = OpenAlexClient()
 
     def check_for_updates(self, arxiv_ids: list[str] = None) -> dict:

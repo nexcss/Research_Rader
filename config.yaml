@@ -1,3 +1,12 @@
+queries:
+  - "deep learning"
+  - "machine learning"
+
+pipeline:
+  max_results_per_query: 5
+  since_days: 7
+  pdf_max_pages: 2
+  pdf_max_chars: 3000
 
 deduplication:
   semantic_similarity_threshold: 0.97
