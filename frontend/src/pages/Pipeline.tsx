@@ -1,22 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 type RunRecord = { id: string; initiated: string; operation: string; papers: number; };
 
-
-
-const LOG_MSGS = [
-  '[LOG-218] INGESTING "Attention Is All You Need"...',
-  '[LOG-219] METADATA EXTRACTED...',
-  '[LOG-220] EXTRACTING METADATA...',
-  '[LOG-221] SUMMARY GENERATED...',
-  '[LOG-222] EMBEDDINGS INDEXED...',
-  '[LOG-223] AWAITING NEXT BATCH...',
-];
-
 export default function Pipeline() {
   const [status, setStatus] = useState<any>(null);
-  const [logIdx, setLogIdx] = useState(0);
-  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [history, setHistory] = useState<RunRecord[]>([]);
   
@@ -26,12 +13,9 @@ export default function Pipeline() {
   const [repairRunId, setRepairRunId] = useState<string | null>(null);
   const [repairProgress, setRepairProgress] = useState<number | null>(null);
 
-  useEffect(() => {
-    fetch('http://localhost:8000/api/pipeline')
-      .then(res => res.json())
-      .then(data => setStatus(data))
-      .catch(console.error);
+  const [activeStatusText, setActiveStatusText] = useState<string | null>(null);
 
+  const fetchHistory = () => {
     fetch('http://localhost:8000/api/pipeline/history')
       .then(res => res.json())
       .then(data => {
@@ -46,9 +30,15 @@ export default function Pipeline() {
         }
       })
       .catch(console.error);
+  };
 
-    tickRef.current = setInterval(() => setLogIdx(i => (i + 1) % LOG_MSGS.length), 2000);
-    return () => { if (tickRef.current) clearInterval(tickRef.current); };
+  useEffect(() => {
+    fetch('http://localhost:8000/api/pipeline')
+      .then(res => res.json())
+      .then(data => setStatus(data))
+      .catch(console.error);
+
+    fetchHistory();
   }, []);
 
   useEffect(() => {
@@ -60,8 +50,11 @@ export default function Pipeline() {
             if (data.status === "Completed" || data.status?.startsWith("Failed")) {
               setIngestRunId(null);
               setIngestProgress(null);
+              setActiveStatusText(null);
+              fetchHistory();
             } else {
               setIngestProgress(data.progress);
+              setActiveStatusText(data.status);
             }
           }).catch(console.error);
       }
@@ -72,8 +65,11 @@ export default function Pipeline() {
             if (data.status === "Completed" || data.status?.startsWith("Failed")) {
               setRepairRunId(null);
               setRepairProgress(null);
+              setActiveStatusText(null);
+              fetchHistory();
             } else {
               setRepairProgress(data.progress);
+              setActiveStatusText(data.status);
             }
           }).catch(console.error);
       }
@@ -95,6 +91,7 @@ export default function Pipeline() {
         setHistory(prev => [newRun, ...prev]);
         setIngestRunId(id);
         setIngestProgress(0);
+        setActiveStatusText('Starting Ingestion...');
       })
       .catch(console.error);
   };
@@ -113,6 +110,7 @@ export default function Pipeline() {
         setHistory(prev => [newRun, ...prev]);
         setRepairRunId(id);
         setRepairProgress(0);
+        setActiveStatusText('Starting Repair...');
       })
       .catch(console.error);
   };
@@ -177,11 +175,13 @@ export default function Pipeline() {
         </div>
       </div>
 
-      {/* Live Stream Ticker */}
-      <div className="bg-black text-white neo-border-thick p-4 overflow-hidden">
-        <span className="font-label-sm opacity-50 mr-4">LIVE PIPELINE STREAM:</span>
-        <span className="font-label-sm">{LOG_MSGS[logIdx]}</span>
-      </div>
+      {/* Live Stream Ticker - Only visible during active run */}
+      {activeStatusText && (
+        <div className="bg-black text-white neo-border-thick p-4 overflow-hidden">
+          <span className="font-label-sm opacity-50 mr-4">LIVE PIPELINE STREAM:</span>
+          <span className="font-label-sm font-black uppercase">{activeStatusText}</span>
+        </div>
+      )}
 
       {/* Run History Table */}
       <div className="bg-white neo-border-thick neo-shadow-md">
