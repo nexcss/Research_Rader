@@ -46,7 +46,9 @@ import datetime
 from fastapi import FastAPI, File, Form, UploadFile
 
 class AskRequest(BaseModel):
-    query: str
+    arxiv_id: str = ""
+    question: str = ""
+    query: str = ""
 
 def serialize_paper(paper) -> dict:
     if isinstance(paper, dict):
@@ -138,7 +140,103 @@ def search_papers(q: str):
 
 @app.post("/api/ask")
 def ask_paper(req: AskRequest):
-    return {"answer": f"Simulated semantic search answer for: '{req.query}'. Our models indicate this is a key area of active research."}
+    arxiv_id = req.arxiv_id
+    question = req.question or req.query
+
+    # Fallback to default paper if no arxiv_id provided
+    if not arxiv_id:
+        all_papers = storage.get_all_papers()
+        if all_papers:
+            arxiv_id = serialize_paper(all_papers[0])["arxiv_id"]
+        else:
+            return {"answer": "No papers currently stored in the database. Please search and ingest a paper first."}
+
+    paper_record = storage.get_paper_by_arxiv_id(arxiv_id)
+    if not paper_record:
+        return {"answer": f"Paper with ID '{arxiv_id}' was not found in storage."}
+
+    serialized = serialize_paper(paper_record)
+    from agent.summarizer import SummarizationAgent
+    summarizer = SummarizationAgent(storage)
+
+    if not question:
+        # Unprompted tutor introduction
+        intro = summarizer.tutor_intro(serialized)
+        return {"answer": intro, "paper": serialized}
+    else:
+        # Answer specific question as tutor
+        explanation = summarizer.explain_paper(serialized, question)
+        return {"answer": explanation, "paper": serialized}
+
+class ArxivSearchRequest(BaseModel):
+    query: str
+
+@app.post("/api/arxiv/search")
+def search_arxiv_external(req: ArxivSearchRequest):
+    if not req.query.trim() if hasattr(req.query, 'trim') else not req.query.strip():
+        return {"results": []}
+    from ingestion.arxiv_client import ArxivClient
+    client = ArxivClient()
+    raw_papers = client.search(req.query.strip(), max_results=5)
+    formatted = []
+    for p in raw_papers:
+        formatted.append({
+            "arxiv_id": p.get("arxiv_id"),
+            "title": p.get("title"),
+            "authors": p.get("authors"),
+            "abstract": p.get("abstract"),
+            "pdf_url": p.get("pdf_url"),
+            "published_date": str(p.get("published_date")),
+            "categories": p.get("categories")
+        })
+    return {"results": formatted}
+
+class ArxivIngestRequest(BaseModel):
+    arxiv_id: str
+    title: str = ""
+    authors: str = ""
+    abstract: str = ""
+    pdf_url: str = ""
+    categories: str = ""
+
+@app.post("/api/arxiv/ingest")
+def ingest_arxiv_paper(req: ArxivIngestRequest):
+    paper_dict = {
+        "arxiv_id": req.arxiv_id,
+        "title": req.title or req.arxiv_id,
+        "authors": req.authors or "Unknown",
+        "abstract": req.abstract or "",
+        "pdf_url": req.pdf_url or f"https://arxiv.org/pdf/{req.arxiv_id}.pdf",
+        "categories": req.categories or "cs.AI",
+        "source_url": f"https://arxiv.org/abs/{req.arxiv_id}"
+    }
+    # Extract PDF text if possible
+    try:
+        from ingestion.pdf_extractor import PDFExtractor
+        extractor = PDFExtractor()
+        paper_dict["pdf_text"] = extractor.extract(paper_dict["pdf_url"])
+    except Exception as e:
+        paper_dict["pdf_text"] = ""
+
+    storage.upsert_paper(paper_dict)
+    
+    # Generate initial summary
+    try:
+        from agent.summarizer import SummarizationAgent
+        summarizer = SummarizationAgent(storage)
+        summary = summarizer.summarize_paper(
+            title=paper_dict["title"],
+            authors=paper_dict["authors"],
+            abstract=paper_dict["abstract"],
+            pdf_text=paper_dict["pdf_text"]
+        )
+        if summary:
+            storage.save_successful_summary(req.arxiv_id, summary)
+    except Exception:
+        pass
+
+    stored = storage.get_paper_by_arxiv_id(req.arxiv_id)
+    return {"status": "SUCCESS", "paper": serialize_paper(stored or paper_dict)}
 
 @app.post("/api/upload")
 async def upload_paper(
