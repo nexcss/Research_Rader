@@ -42,6 +42,10 @@ def test_pipeline_ui():
         # Verify history refreshed automatically
         print("Verifying history refreshed automatically...")
         expect(page.locator("table tbody tr").first).to_be_visible()
+
+        # Verify last run result status banner is displayed
+        print("Verifying last run result status banner...")
+        expect(page.get_by_text("COMPLETED AT:")).to_be_visible()
         
         browser.close()
         print("Test passed successfully!")

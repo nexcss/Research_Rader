@@ -14,6 +14,12 @@ export default function Pipeline() {
   const [repairProgress, setRepairProgress] = useState<number | null>(null);
 
   const [activeStatusText, setActiveStatusText] = useState<string | null>(null);
+  const [lastRunResult, setLastRunResult] = useState<{
+    type: string;
+    success: boolean;
+    timestamp: string;
+    statusText: string;
+  } | null>(null);
 
   const fetchHistory = () => {
     fetch('http://localhost:8000/api/pipeline/history')
@@ -48,6 +54,12 @@ export default function Pipeline() {
           .then(res => res.json())
           .then(data => {
             if (data.status === "Completed" || data.status?.startsWith("Failed")) {
+              setLastRunResult({
+                type: "Ingestion Sequence",
+                success: data.status === "Completed",
+                timestamp: new Date().toLocaleString(),
+                statusText: data.status
+              });
               setIngestRunId(null);
               setIngestProgress(null);
               setActiveStatusText(null);
@@ -63,6 +75,12 @@ export default function Pipeline() {
           .then(res => res.json())
           .then(data => {
             if (data.status === "Completed" || data.status?.startsWith("Failed")) {
+              setLastRunResult({
+                type: "Repair Sequence",
+                success: data.status === "Completed",
+                timestamp: new Date().toLocaleString(),
+                statusText: data.status
+              });
               setRepairRunId(null);
               setRepairProgress(null);
               setActiveStatusText(null);
@@ -180,6 +198,25 @@ export default function Pipeline() {
         <div className="bg-black text-white neo-border-thick p-4 overflow-hidden">
           <span className="font-label-sm opacity-50 mr-4">LIVE PIPELINE STREAM:</span>
           <span className="font-label-sm font-black uppercase">{activeStatusText}</span>
+        </div>
+      )}
+
+      {/* Last Execution Sequence Result Status Banner */}
+      {lastRunResult && (
+        <div className={`neo-border-thick p-4 flex items-center justify-between font-black uppercase ${
+          lastRunResult.success ? 'bg-green-300 text-black' : 'bg-red-400 text-white'
+        }`}>
+          <div className="flex items-center gap-3">
+            <span className="material-symbols-outlined text-[24px]">
+              {lastRunResult.success ? 'check_circle' : 'error'}
+            </span>
+            <span className="font-label-sm text-[16px]">
+              {lastRunResult.type} {lastRunResult.success ? 'COMPLETED SUCCESSFULLY' : `FAILED: ${lastRunResult.statusText}`}
+            </span>
+          </div>
+          <span className="font-label-sm text-[13px] opacity-80">
+            COMPLETED AT: {lastRunResult.timestamp}
+          </span>
         </div>
       )}
 
