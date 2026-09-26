@@ -43,6 +43,8 @@ def test_upload_paper_file():
     assert "run_id" in res_data
 
 def test_repair_pipeline():
+    from api.server import active_tasks
+    active_tasks.clear()
     # Act
     response = client.post("/api/pipeline/repair")
     

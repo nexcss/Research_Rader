@@ -57,6 +57,33 @@ class ArxivClient:
                 results.append(paper_dict)
             
             self.logger.info(f"arXiv search for '{query}' found {len(results)} results.")
+
+            try:
+                from utils.event_bus import get_event_bus
+                event_bus = get_event_bus()
+            except Exception:
+                event_bus = None
+
+            for paper_dict in results:
+                if event_bus:
+                    correlation_id = f"arxiv_{paper_dict['arxiv_id']}"
+                    try:
+                        event_bus.emit(
+                            event_type='paper_discovered',
+                            correlation_id=correlation_id,
+                            source='arxiv',
+                            paper_id=None,
+                            metadata={
+                                'title': paper_dict['title'],
+                                'authors': paper_dict['authors'][:100] if paper_dict.get('authors') else '',
+                                'url': paper_dict.get('pdf_url'),
+                                'query': query
+                            },
+                            severity='INFO'
+                        )
+                    except Exception as ev_err:
+                        self.logger.warning(f"Failed to emit paper_discovered event: {ev_err}")
+
             return results
         except requests.exceptions.RequestException as e:
             self.logger.error(f"arXiv API request failed: {e}", exc_info=True)

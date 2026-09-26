@@ -7,11 +7,19 @@ export default function Queries() {
   const [initializing, setInitializing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [savedQueries, setSavedQueries] = useState<any[]>([]);
+  const [metrics, setMetrics] = useState<{ total_tracks?: number; daily_hits?: number; latency_ms?: number } | null>(null);
+  const [sourcePriority, setSourcePriority] = useState('arXiv (Primary)');
+  const [frequency, setFrequency] = useState('Daily');
 
   const fetchQueries = () => {
     fetch('http://localhost:8000/api/queries')
       .then(res => res.json())
-      .then(data => setSavedQueries(data.queries || []))
+      .then(data => {
+        setSavedQueries(data.queries || []);
+        if (data.metrics) {
+          setMetrics(data.metrics);
+        }
+      })
       .catch(console.error);
   };
 
@@ -86,7 +94,11 @@ export default function Queries() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <label className="font-label-sm uppercase">Source Priority</label>
-              <select className="w-full p-3 neo-border-thin outline-none bg-white font-body-md">
+              <select 
+                value={sourcePriority} 
+                onChange={e => setSourcePriority(e.target.value)}
+                className="w-full p-3 neo-border-thin outline-none bg-white font-body-md"
+              >
                 <option>arXiv (Primary)</option>
                 <option>OpenReview</option>
                 <option>GitHub</option>
@@ -95,7 +107,11 @@ export default function Queries() {
             </div>
             <div className="space-y-2">
               <label className="font-label-sm uppercase">Update Frequency</label>
-              <select className="w-full p-3 neo-border-thin outline-none bg-white font-body-md">
+              <select 
+                value={frequency} 
+                onChange={e => setFrequency(e.target.value)}
+                className="w-full p-3 neo-border-thin outline-none bg-white font-body-md"
+              >
                 <option>Daily</option>
                 <option>Hourly</option>
                 <option>Weekly</option>
@@ -127,11 +143,11 @@ export default function Queries() {
           </div>
           <div className="flex justify-between items-center py-2 border-b border-black/20">
             <span className="font-body-md opacity-70">Daily Hits</span>
-            <span className="font-black">1.2k+</span>
+            <span className="font-black">{metrics ? `${metrics.daily_hits} Matches` : '0'}</span>
           </div>
           <div className="flex justify-between items-center py-2 border-b border-black/20">
             <span className="font-body-md opacity-70">Latency</span>
-            <span className="font-black">240ms</span>
+            <span className="font-black">{metrics ? `${metrics.latency_ms}ms` : '--'}</span>
           </div>
         </div>
       </div>

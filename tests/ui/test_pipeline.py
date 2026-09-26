@@ -34,9 +34,9 @@ def test_pipeline_ui():
         print("Checking active live stream ticker banner...")
         expect(page.get_by_text("LIVE PIPELINE STREAM:")).to_be_visible()
 
-        # Wait for run completion (ingestion fetches arXiv & S2 & updates DB, up to 120s)
+        # Wait for run completion (ingestion fetches arXiv & S2 & updates DB, up to 180s)
         print("Waiting for progress completion...")
-        page.wait_for_selector("button:has-text('Execute Sequence')", timeout=120000)
+        page.wait_for_selector("button:has-text('Execute Sequence')", timeout=180000)
         print("Run completed and button restored.")
 
         # Verify history refreshed automatically

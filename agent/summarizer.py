@@ -161,6 +161,24 @@ class SummarizationAgent:
                     storage_manager.update_summary(paper['arxiv_id'], summary)
                     repaired += 1
                     self.logger.info(f"Repaired summary for: {paper['arxiv_id']}")
+
+                    try:
+                        from utils.event_bus import get_event_bus
+                        event_bus = get_event_bus()
+                        if event_bus:
+                            event_bus.emit(
+                                event_type='summary_generated',
+                                correlation_id=f"arxiv_{paper['arxiv_id']}",
+                                source='summarization',
+                                paper_id=paper.get('id'),
+                                metadata={
+                                    'model': MODEL or 'fallback',
+                                    'arxiv_id': paper['arxiv_id']
+                                },
+                                severity='INFO'
+                            )
+                    except Exception:
+                        pass
                 else:
                     self.logger.error("storage_manager does not have update_summary method.")
 

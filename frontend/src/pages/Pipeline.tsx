@@ -6,7 +6,7 @@ export default function Pipeline() {
   const [status, setStatus] = useState<any>(null);
 
   const [history, setHistory] = useState<RunRecord[]>([]);
-  
+
   const [ingestRunId, setIngestRunId] = useState<string | null>(null);
   const [ingestProgress, setIngestProgress] = useState<number | null>(null);
 
@@ -97,38 +97,44 @@ export default function Pipeline() {
 
   const runIngestion = () => {
     fetch('http://localhost:8000/api/pipeline/run', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
+      .then(async res => {
+        const data = await res.json();
+        if (res.status === 409) {
+          setLastRunResult({
+            type: "Ingestion Sequence",
+            success: false,
+            timestamp: new Date().toLocaleString(),
+            statusText: data.message || "A pipeline sequence is already running"
+          });
+          return;
+        }
         const id = data.run_id;
-        const newRun: RunRecord = {
-          id: id,
-          initiated: new Date().toLocaleString(),
-          operation: 'FULL_INGESTION (Running)',
-          papers: 0,
-        };
-        setHistory(prev => [newRun, ...prev]);
         setIngestRunId(id);
         setIngestProgress(0);
         setActiveStatusText('Starting Ingestion...');
+        fetchHistory();
       })
       .catch(console.error);
   };
 
   const runRepair = () => {
     fetch('http://localhost:8000/api/pipeline/repair', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
+      .then(async res => {
+        const data = await res.json();
+        if (res.status === 409) {
+          setLastRunResult({
+            type: "Repair Sequence",
+            success: false,
+            timestamp: new Date().toLocaleString(),
+            statusText: data.message || "A pipeline sequence is already running"
+          });
+          return;
+        }
         const id = data.run_id;
-        const newRun: RunRecord = {
-          id: id,
-          initiated: new Date().toLocaleString(),
-          operation: 'REPAIR_SUMMARIES (Running)',
-          papers: 0,
-        };
-        setHistory(prev => [newRun, ...prev]);
         setRepairRunId(id);
         setRepairProgress(0);
         setActiveStatusText('Starting Repair...');
+        fetchHistory();
       })
       .catch(console.error);
   };
@@ -203,9 +209,8 @@ export default function Pipeline() {
 
       {/* Last Execution Sequence Result Status Banner */}
       {lastRunResult && (
-        <div className={`neo-border-thick p-4 flex items-center justify-between font-black uppercase ${
-          lastRunResult.success ? 'bg-green-300 text-black' : 'bg-red-400 text-white'
-        }`}>
+        <div className={`neo-border-thick p-4 flex items-center justify-between font-black uppercase ${lastRunResult.success ? 'bg-green-300 text-black' : 'bg-red-400 text-white'
+          }`}>
           <div className="flex items-center gap-3">
             <span className="material-symbols-outlined text-[24px]">
               {lastRunResult.success ? 'check_circle' : 'error'}

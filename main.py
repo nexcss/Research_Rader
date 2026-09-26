@@ -13,52 +13,79 @@ from ingestion.updater import UpdateChecker
 from storage.manager import StorageManager
 
 
+from utils.event_bus import init_event_bus, get_event_bus
+
+
 def run_now():
     """Run full ingestion + summarization + save report."""
     print("Starting ResearchRadar pipeline...")
 
-    # Run ingestion pipeline
-    pipeline = IngestionPipeline()
-    result = pipeline.run()
-    print(
-        f"Ingestion complete: found={result['found']}, "
-        f"inserted={result['inserted']}, skipped={result['skipped']}, "
-        f"rejected={result['rejected']}"
-    )
-
-    # Summarize all pending papers
+    # Initialize storage and event bus
     storage = StorageManager()
-    agent = SummarizationAgent(storage)
-    summarized = agent.repair_missing_summaries(storage)
-    print(f"Summarized {summarized} papers")
+    session = storage.get_session()
+    event_bus = init_event_bus(session)
 
-    # Get papers for report ( papers that were just inserted )
-    # Get all arxiv_ids and fetch their details
-    all_ids = storage.get_all_arxiv_ids()
-    papers = []
-    for arxiv_id in all_ids:
-        paper = storage.get_paper_by_arxiv_id(arxiv_id)
-        if paper:
-            papers.append(paper)
+    run_id = f"run_{datetime.utcnow().strftime('%Y-%m-%d_%H%M%S')}_daily_ingest"
+    event_bus.set_run_id(run_id)
 
-    # Generate and save report
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    report = agent.generate_run_report(papers, today_str)
+    try:
+        # Run ingestion pipeline
+        pipeline = IngestionPipeline()
+        result = pipeline.run()
+        print(
+            f"Ingestion complete: found={result['found']}, "
+            f"inserted={result['inserted']}, skipped={result['skipped']}, "
+            f"rejected={result['rejected']}"
+        )
 
-    os.makedirs("reports", exist_ok=True)
-    report_path = f"reports/{today_str}.md"
-    with open(report_path, "w") as f:
-        f.write(report)
-    print(f"Report saved to {report_path}")
+        # Summarize all pending papers
+        agent = SummarizationAgent(storage)
+        summarized = agent.repair_missing_summaries(storage)
+        print(f"Summarized {summarized} papers")
 
-    # Log the run
-    storage.log_run(
-        status="success",
-        papers_found=result["found"],
-        papers_inserted=result["inserted"],
-        papers_skipped=result["skipped"],
-        notes=f"CLI run completed. Report saved to {report_path}",
-    )
+        # Get papers for report ( papers that were just inserted )
+        all_ids = storage.get_all_arxiv_ids()
+        papers = []
+        for arxiv_id in all_ids:
+            paper = storage.get_paper_by_arxiv_id(arxiv_id)
+            if paper:
+                papers.append(paper)
+
+        # Generate and save report
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        report = agent.generate_run_report(papers, today_str)
+
+        os.makedirs("reports", exist_ok=True)
+        report_path = f"reports/{today_str}.md"
+        with open(report_path, "w") as f:
+            f.write(report)
+        print(f"Report saved to {report_path}")
+
+        # Log the run
+        storage.log_run(
+            status="success",
+            papers_found=result["found"],
+            papers_inserted=result["inserted"],
+            papers_skipped=result["skipped"],
+            notes=f"CLI run completed. Report saved to {report_path}",
+        )
+
+        event_bus.emit(
+            event_type='run_completed',
+            correlation_id='system',
+            source='scheduler',
+            severity='INFO',
+            metadata={'status': 'success', 'run_id': run_id, 'result': result}
+        )
+    except Exception as e:
+        event_bus.emit(
+            event_type='run_failed',
+            correlation_id='system',
+            source='scheduler',
+            severity='ERROR',
+            metadata={'error': str(e), 'run_id': run_id}
+        )
+        raise
 
     print("Run complete. Report saved.")
 

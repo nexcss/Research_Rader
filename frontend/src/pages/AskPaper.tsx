@@ -1,8 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 
 type Message = { role: 'radar' | 'user'; text: string; ts: string; };
 
 export default function AskPaper() {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const preselectedId = location.state?.arxivId || searchParams.get('arxiv_id');
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,11 +39,12 @@ export default function AskPaper() {
 
   useEffect(() => {
     fetchStoredPapers().then(fetched => {
-      if (fetched.length > 0) {
-        handleSelectPaper(fetched[0].arxiv_id);
+      const targetId = preselectedId || (fetched.length > 0 ? fetched[0].arxiv_id : '');
+      if (targetId) {
+        handleSelectPaper(targetId);
       }
     });
-  }, []);
+  }, [preselectedId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });

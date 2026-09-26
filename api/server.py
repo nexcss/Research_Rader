@@ -30,6 +30,7 @@ def get_stats():
     
     this_week = storage.get_papers_this_week()
     monthly_tokens = storage.get_monthly_token_usage()
+    daily_ingestion = storage.get_daily_ingestion(days=14)
     
     return {
         "total_papers": total_papers,
@@ -37,8 +38,10 @@ def get_stats():
         "this_week": this_week,
         "system_status": "Nominal",
         "monthly_tokens": monthly_tokens,
+        "daily_ingestion": daily_ingestion,
         "categories": []
     }
+
 
 from pydantic import BaseModel
 import datetime
@@ -75,6 +78,11 @@ def serialize_paper(paper) -> dict:
     year = published_date.year if published_date else (created_at.year if created_at else 2024)
     published_str = published_date.strftime("%Y-%m-%d") if published_date else (created_at.strftime("%Y-%m-%d") if created_at else "Unknown")
     
+    source_url = paper.get("source_url") if isinstance(paper, dict) else getattr(paper, "source_url", "")
+    pdf_url = paper.get("pdf_url") if isinstance(paper, dict) else getattr(paper, "pdf_url", "")
+    if not source_url and arxiv_id:
+        source_url = f"https://arxiv.org/abs/{arxiv_id}"
+
     return {
         "arxiv_id": arxiv_id,
         "title": title,
@@ -86,8 +94,11 @@ def serialize_paper(paper) -> dict:
         "published": published_str,
         "abstract": abstract,
         "pdf_text": pdf_text,
-        "summary": summary
+        "summary": summary,
+        "source_url": source_url,
+        "pdf_url": pdf_url
     }
+
 
 @app.get("/api/papers")
 def get_papers():
@@ -335,8 +346,11 @@ async def summary_worker():
             active_tasks[run_id]["progress"] = 100
             summary_queue.task_done()
 
+from fastapi.responses import JSONResponse
+
 @app.on_event("startup")
 async def startup_event():
+    storage.cleanup_orphaned_runs()
     asyncio.create_task(extraction_worker())
     asyncio.create_task(summary_worker())
 
@@ -351,61 +365,142 @@ def get_pipeline():
 
 @app.post("/api/pipeline/run")
 async def run_pipeline():
-    run_id = f"#RR-{datetime.datetime.now().strftime('%H%M%S')}"
+    if storage.is_pipeline_running() or any(t.get("progress", 100) < 100 for t in active_tasks.values()):
+        return JSONResponse(status_code=409, content={"status": "REJECTED", "message": "A pipeline sequence is already running"})
+        
+    db_id = storage.create_run_log(status="Starting Ingestion...", notes="Full Ingestion sequence started")
+    run_id = str(db_id)
     active_tasks[run_id] = {"status": "Starting Ingestion...", "progress": 0}
     
-    async def _run_pipeline_bg():
+    async def _run_pipeline_bg(log_id: int, task_id: str):
         try:
             from ingestion.pipeline import IngestionPipeline
             from ingestion.updater import UpdateChecker
             from agent.summarizer import SummarizationAgent
+            from utils.event_bus import init_event_bus
             import asyncio
             
-            active_tasks[run_id]["status"] = "Running Ingestion Pipeline..."
-            active_tasks[run_id]["progress"] = 10
+            session = storage.get_session()
+            event_bus = init_event_bus(session)
+            event_bus.set_run_id(f"run_log_{log_id}")
+            
+            active_tasks[task_id]["status"] = "Running Ingestion Pipeline..."
+            active_tasks[task_id]["progress"] = 10
+            storage.update_run_log(log_id, status="Running Ingestion Pipeline...", notes="Running Ingestion Pipeline...")
             
             pipeline = IngestionPipeline()
-            await asyncio.to_thread(pipeline.run, ["deep learning", "machine learning"])
+            result = await asyncio.to_thread(pipeline.run, ["deep learning", "machine learning"])
             
-            active_tasks[run_id]["status"] = "Checking for Updates..."
-            active_tasks[run_id]["progress"] = 60
+            active_tasks[task_id]["status"] = "Checking for Updates..."
+            active_tasks[task_id]["progress"] = 60
+            storage.update_run_log(log_id, status="Checking for Updates...", notes="Checking for Updates...")
             
             summarizer = SummarizationAgent(storage)
             updater = UpdateChecker(storage, summarizer)
             await asyncio.to_thread(updater.check_for_updates)
             
-            active_tasks[run_id]["status"] = "Completed"
-            active_tasks[run_id]["progress"] = 100
-        except Exception as e:
-            active_tasks[run_id]["status"] = f"Failed: {e}"
-            active_tasks[run_id]["progress"] = 100
+            found = result.get("found", 0) if isinstance(result, dict) else 0
+            inserted = result.get("inserted", 0) if isinstance(result, dict) else 0
+            skipped = result.get("skipped", 0) if isinstance(result, dict) else 0
+            rejected = result.get("rejected", 0) if isinstance(result, dict) else 0
             
-    asyncio.create_task(_run_pipeline_bg())
+            active_tasks[task_id]["status"] = "Completed"
+            active_tasks[task_id]["progress"] = 100
+            storage.update_run_log(
+                log_id,
+                status="Completed",
+                papers_found=found,
+                papers_inserted=inserted,
+                papers_skipped=skipped,
+                papers_rejected=rejected,
+                notes="Ingestion sequence completed"
+            )
+            event_bus.emit(
+                event_type='run_completed',
+                correlation_id='system',
+                source='scheduler',
+                severity='INFO',
+                metadata={'status': 'Completed', 'run_id': f"run_log_{log_id}", 'result': result}
+            )
+            session.close()
+        except Exception as e:
+            active_tasks[task_id]["status"] = f"Failed: {e}"
+            active_tasks[task_id]["progress"] = 100
+            storage.update_run_log(log_id, status=f"Failed: {e}", notes=str(e))
+            try:
+                event_bus.emit(
+                    event_type='run_failed',
+                    correlation_id='system',
+                    source='scheduler',
+                    severity='ERROR',
+                    metadata={'error': str(e), 'run_id': f"run_log_{log_id}"}
+                )
+                session.close()
+            except Exception:
+                pass
+            
+    asyncio.create_task(_run_pipeline_bg(db_id, run_id))
     return {"status": "ACCEPTED", "message": "Pipeline ingestion sequence triggered.", "run_id": run_id}
 
 @app.post("/api/pipeline/repair")
 async def repair_pipeline():
-    run_id = f"#RR-REP-{datetime.datetime.now().strftime('%H%M%S')}"
+    if storage.is_pipeline_running() or any(t.get("progress", 100) < 100 for t in active_tasks.values()):
+        return JSONResponse(status_code=409, content={"status": "REJECTED", "message": "A pipeline sequence is already running"})
+        
+    db_id = storage.create_run_log(status="Starting Repair...", notes="Repair sequence started")
+    run_id = str(db_id)
     active_tasks[run_id] = {"status": "Starting Repair...", "progress": 0}
     
-    async def _run_repair_bg():
+    async def _run_repair_bg(log_id: int, task_id: str):
         try:
             from agent.summarizer import SummarizationAgent
+            from utils.event_bus import init_event_bus
             import asyncio
             
-            active_tasks[run_id]["status"] = "Repairing Missing Summaries..."
-            active_tasks[run_id]["progress"] = 20
+            session = storage.get_session()
+            event_bus = init_event_bus(session)
+            event_bus.set_run_id(f"run_log_{log_id}")
+            
+            active_tasks[task_id]["status"] = "Repairing Missing Summaries..."
+            active_tasks[task_id]["progress"] = 20
+            storage.update_run_log(log_id, status="Repairing Missing Summaries...", notes="Repairing Missing Summaries...")
             
             summarizer = SummarizationAgent(storage)
-            await asyncio.to_thread(summarizer.repair_missing_summaries, storage)
+            repaired = await asyncio.to_thread(summarizer.repair_missing_summaries, storage)
             
-            active_tasks[run_id]["status"] = "Completed"
-            active_tasks[run_id]["progress"] = 100
+            active_tasks[task_id]["status"] = "Completed"
+            active_tasks[task_id]["progress"] = 100
+            storage.update_run_log(
+                log_id,
+                status="Completed",
+                papers_updated=repaired or 0,
+                notes=f"Repaired {repaired} summaries"
+            )
+            event_bus.emit(
+                event_type='run_completed',
+                correlation_id='system',
+                source='scheduler',
+                severity='INFO',
+                metadata={'status': 'Completed', 'run_id': f"run_log_{log_id}", 'repaired': repaired}
+            )
+            session.close()
         except Exception as e:
-            active_tasks[run_id]["status"] = f"Failed: {e}"
-            active_tasks[run_id]["progress"] = 100
+            active_tasks[task_id]["status"] = f"Failed: {e}"
+            active_tasks[task_id]["progress"] = 100
+            storage.update_run_log(log_id, status=f"Failed: {e}", notes=str(e))
+            try:
+                event_bus.emit(
+                    event_type='run_failed',
+                    correlation_id='system',
+                    source='scheduler',
+                    severity='ERROR',
+                    metadata={'error': str(e), 'run_id': f"run_log_{log_id}"}
+                )
+                session.close()
+            except Exception:
+                pass
 
-    asyncio.create_task(_run_repair_bg())
+    asyncio.create_task(_run_repair_bg(db_id, run_id))
     return {"status": "ACCEPTED", "message": "Repair sequence triggered.", "run_id": run_id}
 
 @app.get("/api/pipeline/history")
@@ -423,7 +518,10 @@ class SavedQueryRequest(BaseModel):
 
 @app.get("/api/queries")
 def get_queries():
-    return {"queries": storage.get_saved_queries()}
+    return {
+        "queries": storage.get_saved_queries(),
+        "metrics": storage.get_saved_queries_metrics()
+    }
 
 @app.post("/api/queries")
 def add_query(req: SavedQueryRequest):

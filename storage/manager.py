@@ -46,6 +46,10 @@ class StorageManager:
             metadata={"hnsw:space": "cosine"}
         )
 
+    def get_session(self):
+        """Get a new SQLAlchemy session."""
+        return self.Session()
+
     def get_papers_missing_summaries(self) -> list[dict]:
         with self.Session() as session:
             papers = session.query(Paper).filter(
@@ -125,6 +129,68 @@ class StorageManager:
             paper = session.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
             return paper is not None
 
+    def create_run_log(self, status: str = "RUNNING", notes: str = None) -> int:
+        with self.Session() as session:
+            log = RunLog(
+                status=status,
+                notes=notes,
+                run_at=datetime.now(timezone.utc)
+            )
+            session.add(log)
+            session.commit()
+            return log.id
+
+    def update_run_log(
+        self,
+        log_id: int,
+        status: str,
+        papers_found: int = 0,
+        papers_inserted: int = 0,
+        papers_updated: int = 0,
+        papers_skipped: int = 0,
+        papers_rejected: int = 0,
+        notes: str = None
+    ) -> bool:
+        with self.Session() as session:
+            log = session.query(RunLog).filter(RunLog.id == log_id).first()
+            if not log:
+                return False
+            log.status = status
+            log.papers_found = papers_found
+            log.papers_inserted = papers_inserted
+            log.papers_updated = papers_updated
+            log.papers_skipped = papers_skipped
+            log.papers_rejected = papers_rejected
+            if notes is not None:
+                log.notes = notes
+            session.commit()
+            return True
+
+    def is_pipeline_running(self) -> bool:
+        with self.Session() as session:
+            active = session.query(RunLog).filter(
+                RunLog.status.like("Starting%") | 
+                RunLog.status.like("Running%") | 
+                RunLog.status.like("Repairing%") |
+                RunLog.status.like("Checking%") |
+                (RunLog.status == "RUNNING")
+            ).first()
+            return active is not None
+
+    def cleanup_orphaned_runs(self) -> int:
+        with self.Session() as session:
+            orphaned = session.query(RunLog).filter(
+                RunLog.status.like("Starting%") | 
+                RunLog.status.like("Running%") | 
+                RunLog.status.like("Repairing%") |
+                RunLog.status.like("Checking%") |
+                (RunLog.status == "RUNNING")
+            ).all()
+            for log in orphaned:
+                log.status = "FAILED: Interrupted by server restart"
+            session.commit()
+            return len(orphaned)
+
     def log_run(
         self,
         status: str,
@@ -147,6 +213,7 @@ class StorageManager:
             )
             session.add(log)
             session.commit()
+            return log.id
 
     def get_all_run_logs(self, limit: int = 10) -> list[dict]:
         with self.Session() as session:
@@ -326,3 +393,49 @@ class StorageManager:
                 session.commit()
                 return True
             return False
+
+    def get_daily_ingestion(self, days: int = 14) -> list[dict]:
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import func
+        now = datetime.now(timezone.utc)
+        dates = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in reversed(range(days))]
+        with self.Session() as session:
+            counts_by_date = dict(
+                session.query(func.date(Paper.created_at), func.count(Paper.id))
+                .filter(Paper.created_at >= (now - timedelta(days=days)))
+                .group_by(func.date(Paper.created_at))
+                .all()
+            )
+            result = []
+            for d_str in dates:
+                dt = datetime.strptime(d_str, "%Y-%m-%d")
+                result.append({
+                    "date": d_str,
+                    "day": dt.strftime("%a").upper(),
+                    "short_date": dt.strftime("%m/%d"),
+                    "count": counts_by_date.get(d_str, 0)
+                })
+            return result
+
+    def get_saved_queries_metrics(self) -> dict:
+        import time
+        from storage.models import SavedQuery
+        with self.Session() as session:
+            queries = session.query(SavedQuery).all()
+            total_tracks = len(queries)
+
+            start = time.perf_counter()
+            self.search_similar("test query", n_results=1)
+            latency_ms = max(1, round((time.perf_counter() - start) * 1000))
+
+            total_hits = 0
+            for q in queries:
+                matches = len(self.search_similar(q.query_text, n_results=10))
+                total_hits += matches
+
+            return {
+                "total_tracks": total_tracks,
+                "daily_hits": total_hits,
+                "latency_ms": latency_ms
+            }
+
