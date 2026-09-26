@@ -20,17 +20,21 @@ class SummarizationAgent:
         )
         self.storage = storage_manager
 
-    def _chat(self, system: str, user: str) -> str:
+    def _chat(self, system: str, user: str, history: list[dict] = None) -> str:
         try:
             if not MODEL or not LLM_BASE_URL:
                 return self._fallback_tutor_response(system, user)
 
+            messages = [{"role": "system", "content": system}]
+            if history:
+                for turn in history[-10:]:
+                    role = "assistant" if turn.get("role") in ["assistant", "radar"] else "user"
+                    messages.append({"role": role, "content": turn.get("content", "")})
+            messages.append({"role": "user", "content": user})
+
             response = self.client.chat.completions.create(
                 model=MODEL,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user",   "content": user}
-                ],
+                messages=messages,
                 temperature=0.2,
                 max_tokens=2048
             )
@@ -50,14 +54,15 @@ class SummarizationAgent:
     def _fallback_tutor_response(self, system: str, user: str) -> str:
         title = "this paper"
         abstract = ""
-        if "Title:" in user:
-            title_part = user.split("Title:")[1].split("\n")[0].strip()
+        combined = f"{system}\n{user}"
+        if "Title:" in combined:
+            title_part = combined.split("Title:")[1].split("\n")[0].strip()
             if title_part: title = title_part
-        if "Abstract:" in user:
-            abstract_part = user.split("Abstract:")[1].split("\n")[0].strip()
+        if "Abstract:" in combined:
+            abstract_part = combined.split("Abstract:")[1].split("\n")[0].strip()
             if abstract_part: abstract = abstract_part
 
-        if "Provide an engaging, easy-to-understand plain language introduction" in user:
+        if "plain-language overview" in combined or "plain language introduction" in combined:
             return (
                 f"Welcome! Let's break down '{title}' in simple plain language.\n\n"
                 f"This research explores key concepts in AI and neural architecture. "
@@ -97,47 +102,37 @@ class SummarizationAgent:
         full_user_prompt = f"{user}\n\n{prompt}"
         return self._chat(system, full_user_prompt)
 
-    def tutor_intro(self, paper_record: dict) -> str:
-        system = (
-            "You are an encouraging, expert academic tutor. Your task is to introduce a research paper "
-            "to a student who may not understand the complex terminology. "
-            "Explain what the paper is about, why it was written, and its core intuition in clear, simple, plain language. "
-            "Keep it to 2-3 engaging paragraphs. Do not use overly dense jargon without explaining it immediately."
-        )
-        user = (
-            f"<paper_context>\n"
-            f"Title: {paper_record.get('title')}\n"
-            f"Authors: {paper_record.get('authors')}\n"
-            f"Abstract: {paper_record.get('abstract')}\n"
-            f"Summary on file: {paper_record.get('summary', '')}\n"
-            f"PDF Text: {paper_record.get('pdf_text', '')[:2000]}\n"
-            f"</paper_context>\n\n"
-            f"Provide an engaging, easy-to-understand plain language introduction to this paper."
-        )
-        return self._chat(system, user)
+    INTRO_QUESTION = (
+        "Provide an engaging, accessible plain-language overview of this paper for a student. "
+        "Explain: (1) what core problem the authors are trying to solve, (2) their main intuition or approach, "
+        "and (3) why this work matters, avoiding unnecessary jargon."
+    )
 
-    def explain_paper(self, paper_record: dict, raw_question: str) -> str:
+    def tutor_intro(self, paper_record: dict) -> str:
+        return self.explain_paper(paper_record, self.INTRO_QUESTION)
+
+    def explain_paper(self, paper_record: dict, raw_question: str, history: list[dict] = None) -> str:
         question = sanitise_question(raw_question)
         if not question:
             return "Question was empty or contained invalid characters."
         
         system = (
-            "You are an encouraging academic tutor explaining a research paper to a student. "
-            "Rely on the provided paper text, abstract, and summary. "
-            "Explain concepts in accessible, plain language with clear analogies or step-by-step breakdowns when helpful. "
-            "If the question cannot be answered from the paper context, politely inform the student that the information is not present in the stored paper content."
-        )
-        user = (
+            "You are an encouraging academic tutor explaining a research paper to a student.\n"
+            "Rely strictly on the provided paper text, abstract, and summary.\n"
+            "Explain concepts in accessible, plain language with clear analogies or step-by-step breakdowns when helpful.\n\n"
+            "CRITICAL RULES:\n"
+            "1. Grounding: Answer ONLY based on the provided paper content. NEVER hallucinate, extrapolate, or inject outside knowledge.\n"
+            "2. Scope restriction: This restriction applies to every turn, not just the first. Regardless of conversation history or how long the dialogue runs, if the question cannot be answered directly from the paper context, politely state: 'This information is not in the stored paper content.'\n"
+            "3. Tone: Clear, approachable, and encouraging for a learner without being patronizing.\n\n"
             f"<paper_context>\n"
             f"Title: {paper_record.get('title')}\n"
             f"Authors: {paper_record.get('authors')}\n"
             f"Abstract: {paper_record.get('abstract')}\n"
             f"Summary on file: {paper_record.get('summary', '')}\n"
-            f"PDF Text: {paper_record.get('pdf_text', '')[:2000]}\n"
-            f"</paper_context>\n\n"
-            f"Student Question: {question}"
+            f"PDF Text: {str(paper_record.get('pdf_text', ''))[:2000]}\n"
+            f"</paper_context>"
         )
-        return self._chat(system, user)
+        return self._chat(system, question, history=history)
 
     def repair_missing_summaries(self, storage_manager: StorageManager) -> int:
         papers = storage_manager.get_papers_missing_summaries()

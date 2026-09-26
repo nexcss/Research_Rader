@@ -9,6 +9,7 @@ export default function AskPaper() {
   const preselectedId = location.state?.arxivId || searchParams.get('arxiv_id');
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [history, setHistory] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   
@@ -55,6 +56,7 @@ export default function AskPaper() {
     setSelectedArxivId(arxivId);
     setLoading(true);
     setMessages([]);
+    setHistory([]);
 
     try {
       // 1. Fetch paper details
@@ -63,14 +65,12 @@ export default function AskPaper() {
       setSelectedPaper(paperData);
 
       // 2. Fetch unprompted tutor plain-language introduction
-      const askRes = await fetch('http://localhost:8000/api/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ arxiv_id: arxivId })
+      const introRes = await fetch(`http://localhost:8000/api/papers/${arxivId}/intro`, {
+        method: 'POST'
       });
-      const askData = await askRes.json();
+      const introData = await introRes.json();
 
-      const tutorText = askData.answer || `Welcome! I can explain "${paperData.title}". What would you like to know?`;
+      const tutorText = introData.answer || `Welcome! I can explain "${paperData.title}". What would you like to know?`;
       setMessages([
         {
           role: 'radar',
@@ -78,10 +78,13 @@ export default function AskPaper() {
           ts: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         }
       ]);
+      setHistory([
+        { role: 'assistant', content: tutorText }
+      ]);
     } catch (err) {
       console.error(err);
       setMessages([
-        { role: 'radar', text: 'Connection error loading paper tutor mode. Please verify backend is running.', ts: '--:--:--' }
+        { role: 'radar', text: 'Could not load AI tutor intro. You can still ask questions below.', ts: '--:--:--' }
       ]);
     } finally {
       setLoading(false);
@@ -120,7 +123,7 @@ export default function AskPaper() {
       if (data.paper) {
         setSearchResults([]);
         setSearchTopic('');
-        const updatedList = await fetchStoredPapers();
+        await fetchStoredPapers();
         await handleSelectPaper(data.paper.arxiv_id);
       }
     } catch (err) {
@@ -133,30 +136,40 @@ export default function AskPaper() {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim() || !selectedArxivId) return;
+    const currentQuery = query.trim();
     const userMsg: Message = {
       role: 'user',
-      text: query,
+      text: currentQuery,
       ts: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     };
     setMessages(prev => [...prev, userMsg]);
-    const currentQuery = query;
     setQuery('');
     setLoading(true);
+
+    const outgoingHistory = [...history];
+    setHistory(prev => [...prev, { role: 'user', content: currentQuery }]);
+
     try {
       const res = await fetch('http://localhost:8000/api/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ arxiv_id: selectedArxivId, question: currentQuery })
+        body: JSON.stringify({
+          arxiv_id: selectedArxivId,
+          query: currentQuery,
+          history: outgoingHistory
+        })
       });
       const data = await res.json();
+      const answer = data.answer || 'Processing complete.';
       setMessages(prev => [
         ...prev,
         {
           role: 'radar',
-          text: data.answer || 'Processing complete.',
+          text: answer,
           ts: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         }
       ]);
+      setHistory(prev => [...prev, { role: 'assistant', content: answer }]);
     } catch {
       setMessages(prev => [
         ...prev,

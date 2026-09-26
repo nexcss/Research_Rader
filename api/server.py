@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from storage.manager import StorageManager
 from utils.env_check import validate_env
@@ -52,6 +52,7 @@ class AskRequest(BaseModel):
     arxiv_id: str = ""
     question: str = ""
     query: str = ""
+    history: list[dict] = []
 
 def serialize_paper(paper) -> dict:
     if isinstance(paper, dict):
@@ -149,35 +150,41 @@ def search_papers(q: str):
                 results.append(serialize_paper(p))
     return {"results": results}
 
+@app.post("/api/papers/{arxiv_id}/intro")
+def get_paper_intro(arxiv_id: str):
+    paper_record = storage.get_paper_by_arxiv_id(arxiv_id)
+    if not paper_record:
+        raise HTTPException(status_code=404, detail=f"Paper with ID '{arxiv_id}' was not found in storage.")
+
+    serialized = serialize_paper(paper_record)
+    from agent.summarizer import SummarizationAgent
+    summarizer = SummarizationAgent(storage)
+    intro = summarizer.tutor_intro(serialized)
+    return {"answer": intro, "paper": serialized}
+
 @app.post("/api/ask")
 def ask_paper(req: AskRequest):
     arxiv_id = req.arxiv_id
-    question = req.question or req.query
-
-    # Fallback to default paper if no arxiv_id provided
     if not arxiv_id:
         all_papers = storage.get_all_papers()
         if all_papers:
             arxiv_id = serialize_paper(all_papers[0])["arxiv_id"]
         else:
-            return {"answer": "No papers currently stored in the database. Please search and ingest a paper first."}
+            raise HTTPException(status_code=404, detail="No papers currently stored in the database.")
 
     paper_record = storage.get_paper_by_arxiv_id(arxiv_id)
     if not paper_record:
-        return {"answer": f"Paper with ID '{arxiv_id}' was not found in storage."}
+        raise HTTPException(status_code=404, detail=f"Paper with ID '{arxiv_id}' was not found in storage.")
 
     serialized = serialize_paper(paper_record)
+    question = req.question or req.query
+    if not question:
+        raise HTTPException(status_code=400, detail="A question or query is required.")
+
     from agent.summarizer import SummarizationAgent
     summarizer = SummarizationAgent(storage)
-
-    if not question:
-        # Unprompted tutor introduction
-        intro = summarizer.tutor_intro(serialized)
-        return {"answer": intro, "paper": serialized}
-    else:
-        # Answer specific question as tutor
-        explanation = summarizer.explain_paper(serialized, question)
-        return {"answer": explanation, "paper": serialized}
+    explanation = summarizer.explain_paper(serialized, question, history=req.history)
+    return {"answer": explanation, "paper": serialized}
 
 class ArxivSearchRequest(BaseModel):
     query: str
