@@ -43,12 +43,10 @@ class UpdateChecker:
             batch_ids = arxiv_ids[i:i + batch_size]
 
             try:
-                import arxiv
-
-                search = arxiv.Search(id_list=batch_ids)
-                results = list(search.results())
-            except Exception:
-                errors += 1
+                results = self.arxiv_client.fetch_by_ids(batch_ids)
+            except Exception as e:
+                self.logger.error(f"Failed to fetch batch {batch_ids} from arXiv: {e}", exc_info=True)
+                errors += len(batch_ids)
                 continue
 
             # Sleep 3 seconds after each batch
@@ -58,18 +56,31 @@ class UpdateChecker:
 
             for result in results:
                 try:
-                    # Parse arxiv_id (bare, no version)
-                    entry_id = result.entry_id.split("/abs/")[-1]
-                    arxiv_id = re.sub(r'v\d+$', '', entry_id)
-
-                    # Parse new_version
-                    version_part = result.entry_id.split("/")[-1]
-                    new_version = 1
-                    if "v" in version_part:
-                        try:
-                            new_version = int(version_part.split("v")[-1])
-                        except ValueError:
-                            new_version = 1
+                    if isinstance(result, dict):
+                        arxiv_id = result["arxiv_id"]
+                        new_version = result.get("version", 1)
+                        title = result.get("title", "").strip()
+                        authors = result.get("authors", "")
+                        abstract = result.get("abstract", "").strip()
+                        source_url = result.get("source_url", "")
+                        updated_date = result.get("updated_date")
+                        pdf_url = result.get("pdf_url") or f"https://arxiv.org/pdf/{arxiv_id}v{new_version}.pdf"
+                    else:
+                        entry_id = result.entry_id.split("/abs/")[-1]
+                        arxiv_id = re.sub(r'v\d+$', '', entry_id)
+                        version_part = result.entry_id.split("/")[-1]
+                        new_version = 1
+                        if "v" in version_part:
+                            try:
+                                new_version = int(version_part.split("v")[-1])
+                            except ValueError:
+                                new_version = 1
+                        title = result.title.strip()
+                        authors = ", ".join([a.name for a in result.authors])
+                        abstract = result.summary.strip()
+                        source_url = result.entry_id
+                        updated_date = getattr(result, "updated", None)
+                        pdf_url = getattr(result, "pdf_url", None) or f"https://arxiv.org/pdf/{arxiv_id}v{new_version}.pdf"
 
                     stored = self.storage.get_paper_by_arxiv_id(arxiv_id)
                     checked += 1
@@ -81,18 +92,17 @@ class UpdateChecker:
                     current_version = stored.get("version", 1)
                     if new_version > current_version:
                         # Re-extract PDF text using valid PDF URL
-                        pdf_url = getattr(result, "pdf_url", None) or f"https://arxiv.org/pdf/{arxiv_id}v{new_version}.pdf"
                         pdf_text = self.pdf_extractor.extract(pdf_url)
 
                         # Build updated paper dict
                         updated_paper = {
                             "arxiv_id": arxiv_id,
-                            "title": result.title.strip(),
-                            "authors": ", ".join([a.name for a in result.authors]),
-                            "abstract": result.summary.strip(),
-                            "source_url": result.entry_id,
+                            "title": title,
+                            "authors": authors,
+                            "abstract": abstract,
+                            "source_url": source_url,
                             "published_date": stored.get("published_date"),
-                            "updated_date": result.updated,
+                            "updated_date": updated_date,
                             "version": new_version,
                             "citation_count": stored.get("citation_count", 0),
                             "is_archival": stored.get("is_archival", False),
@@ -102,9 +112,12 @@ class UpdateChecker:
                         # Upsert with updated version
                         self.storage.upsert_paper(updated_paper)
 
-                        # Force re-summarization by setting summary to None
+                        # Force re-summarization with updated content
                         new_summary = self.summarizer.summarize_paper(
-                            {**updated_paper, "summary": None}
+                            title=updated_paper["title"],
+                            authors=updated_paper["authors"],
+                            abstract=updated_paper["abstract"],
+                            pdf_text=updated_paper["pdf_text"]
                         )
                         if new_summary:
                             updated_paper["summary"] = new_summary

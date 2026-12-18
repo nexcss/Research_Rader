@@ -12,7 +12,7 @@ export default function AskPaper() {
   const [history, setHistory] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
-  
+
   const [papers, setPapers] = useState<any[]>([]);
   const [selectedArxivId, setSelectedArxivId] = useState<string>('');
   const [selectedPaper, setSelectedPaper] = useState<any | null>(null);
@@ -194,7 +194,7 @@ export default function AskPaper() {
           {/* Mode A: Select Stored Paper */}
           <div className="space-y-2">
             <label className="font-label-sm font-black uppercase opacity-70 block">Option A: Select Ingested Paper</label>
-            <select 
+            <select
               value={selectedArxivId}
               onChange={e => handleSelectPaper(e.target.value)}
               className="w-full p-3 neo-border-thick outline-none font-body-md bg-white text-black cursor-pointer"
@@ -271,7 +271,7 @@ export default function AskPaper() {
 
           <div className="flex-grow p-6 space-y-4 overflow-y-auto max-h-[480px]">
             {messages.map((m, i) => (
-              <div key={i} className={`flex flex-col gap-1 ${ m.role === 'user' ? 'items-end' : 'items-start' }`}>
+              <div key={i} className={`flex flex-col gap-1 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                 {m.role === 'radar' ? (
                   <div className="bg-surface-container-high neo-border-thin p-5 max-w-[90%] text-black space-y-2">
                     <p className="font-body-md whitespace-pre-wrap leading-relaxed">{m.text}</p>
@@ -325,7 +325,7 @@ export default function AskPaper() {
                 <span className="font-label-sm bg-black text-white px-2 py-0.5">#{selectedPaper.arxiv_id}</span>
               )}
             </div>
-            
+
             <div>
               <span className="font-label-sm opacity-50">TITLE</span>
               <h4 className="font-black text-[16px] uppercase mt-1 leading-snug">{selectedPaper?.title || "No Paper Selected"}</h4>

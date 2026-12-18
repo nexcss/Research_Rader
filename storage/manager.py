@@ -2,7 +2,10 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-import chromadb
+try:
+    import chromadb
+except ImportError:
+    chromadb = None
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 

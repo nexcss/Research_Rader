@@ -20,10 +20,10 @@ class SummarizationAgent:
         )
         self.storage = storage_manager
 
-    def _chat(self, system: str, user: str, history: list[dict] = None) -> str:
+    def _chat(self, system: str, user: str, history: list[dict] = None, fallback_on_error: bool = False) -> str:
         try:
             if not MODEL or not LLM_BASE_URL:
-                return self._fallback_tutor_response(system, user)
+                return self._fallback_tutor_response(system, user) if fallback_on_error else ""
 
             messages = [{"role": "system", "content": system}]
             if history:
@@ -46,10 +46,12 @@ class SummarizationAgent:
                     self.storage.record_token_usage(tokens_used)
 
             ans = response.choices[0].message.content
-            return ans if ans else self._fallback_tutor_response(system, user)
+            if ans:
+                return ans
+            return self._fallback_tutor_response(system, user) if fallback_on_error else ""
         except Exception as e:
             self.logger.error(f"LLM call failed: {e}", exc_info=True)
-            return self._fallback_tutor_response(system, user)
+            return self._fallback_tutor_response(system, user) if fallback_on_error else ""
 
     def _fallback_tutor_response(self, system: str, user: str) -> str:
         title = "this paper"
@@ -132,7 +134,7 @@ class SummarizationAgent:
             f"PDF Text: {str(paper_record.get('pdf_text', ''))[:2000]}\n"
             f"</paper_context>"
         )
-        return self._chat(system, question, history=history)
+        return self._chat(system, question, history=history, fallback_on_error=True)
 
     def repair_missing_summaries(self, storage_manager: StorageManager) -> int:
         papers = storage_manager.get_papers_missing_summaries()

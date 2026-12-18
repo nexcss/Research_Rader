@@ -3,6 +3,7 @@ from storage.manager import StorageManager
 
 def test_create_and_update_run_log():
     storage = StorageManager()
+    storage.cleanup_orphaned_runs()
     
     # Create log
     log_id = storage.create_run_log(status="RUNNING", notes="Test run started")
