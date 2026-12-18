@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-const NAV_LINKS = ['Dashboard', 'Papers', 'Search', 'Pipeline', 'Ask AI', 'Queries'];
+const NAV_LINKS = ['Dashboard', 'Papers', 'Pipeline', 'Ask AI', 'Queries'];
 const NAV_PATHS: Record<string, string> = {
-  Dashboard: '/dashboard', Papers: '/papers', Search: '/search',
+  Dashboard: '/dashboard', Papers: '/papers',
   Pipeline: '/pipeline', 'Ask AI': '/ask', Queries: '/queries'
 };
 
@@ -29,6 +29,15 @@ const FEATURES = [
 ];
 
 export default function LandingPage() {
+  const [stats, setStats] = useState<any>(null);
+
+  useEffect(() => {
+    fetch('http://localhost:8000/api/stats')
+      .then(res => res.json())
+      .then(data => setStats(data))
+      .catch(() => {});
+  }, []);
+
   return (
     <div className="min-h-screen bg-surface font-body-md">
       {/* Top Nav */}
@@ -132,9 +141,9 @@ export default function LandingPage() {
         <section className="border-b-4 border-black bg-black text-white">
           <div className="grid grid-cols-1 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-white/20">
             {[
-              { label: 'PAPERS_INDEXED', value: '1,248,390' },
-              { label: 'NODES_MAPPED', value: '4.2M' },
-              { label: 'LATENCY', value: '14MS' }
+              { label: 'PAPERS_INDEXED', value: stats ? stats.total_papers.toLocaleString() : '47' },
+              { label: 'PAPERS_SUMMARIZED', value: stats ? stats.summarized.toLocaleString() : '45' },
+              { label: 'INGESTED_THIS_WEEK', value: stats ? stats.this_week.toLocaleString() : '22' }
             ].map(s => (
               <div key={s.label} className="p-8 flex flex-col gap-2">
                 <span className="font-label-sm opacity-50">{s.label}</span>

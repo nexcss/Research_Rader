@@ -35,17 +35,38 @@ class DeduplicationEngine:
         except Exception:
             return False
 
+    def _emit_event(self, paper: dict, decision: str, reason: str, extra: dict = None):
+        try:
+            from utils.event_bus import get_event_bus
+            event_bus = get_event_bus()
+            if event_bus and decision == "reject":
+                meta = {'reason': reason, 'title': paper.get('title')}
+                if extra:
+                    meta.update(extra)
+                event_bus.emit(
+                    event_type='paper_deduplicated',
+                    correlation_id=f"arxiv_{paper.get('arxiv_id', '')}",
+                    source='deduplication',
+                    paper_id=None,
+                    metadata=meta,
+                    severity='INFO' if reason == 'exact_duplicate' else 'WARNING'
+                )
+        except Exception:
+            pass
+
     def check(self, paper: dict) -> tuple[str, str]:
         """Check paper for duplicates and return (decision, reason)."""
 
         # CHECK 1 - Exact match
         if self.storage.paper_exists(paper["arxiv_id"]):
             self.logger.debug(f"Paper {paper['arxiv_id']} rejected: exact duplicate.")
+            self._emit_event(paper, "reject", "exact_duplicate")
             return ("reject", "exact_duplicate")
 
         # CHECK 2 - Source validation
         if not self._validate_source(paper.get("source_url", "")):
             self.logger.debug(f"Paper {paper['arxiv_id']} rejected: invalid source.")
+            self._emit_event(paper, "reject", "invalid_source")
             return ("reject", "invalid_source")
 
         # CHECK 3 - Semantic similarity
@@ -59,6 +80,7 @@ class DeduplicationEngine:
                     self.logger.info(
                         f"Semantic duplicate detected (dist={dist:.4f}, "
                         f"threshold={1-self.threshold:.4f}): {paper['title'][:60]}")
+                    self._emit_event(paper, "reject", "semantic_duplicate", {'similarity_score': 1 - dist if dist is not None else None})
                     return ("reject", "semantic_duplicate")
 
         # CHECK 4 - Freshness check
@@ -74,7 +96,6 @@ class DeduplicationEngine:
                     return ("archival", "old_paper")
             except (ValueError, TypeError):
                 self.logger.warning(f"Could not parse published_date '{pub_date}' for paper {paper['arxiv_id']}.")
-
 
         # All checks passed
         self.logger.debug(f"Paper {paper['arxiv_id']} accepted.")

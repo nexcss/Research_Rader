@@ -108,7 +108,7 @@ def main():
         print("[*] Deploy mode enabled. Starting ChromaDB and running migrations...")
         chroma_data = PROJECT_ROOT / "chroma_data"
         chroma_data.mkdir(exist_ok=True)
-        cmd_chroma = ["chroma", "run", "--path", str(chroma_data), "--host", "localhost", "--port", "8001"]
+        cmd_chroma = [python_bin, "-m", "chromadb", "run", "--path", str(chroma_data), "--host", "localhost", "--port", "8001"]
         p_chroma = subprocess.Popen(cmd_chroma, cwd=PROJECT_ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         processes.append(p_chroma)
         time.sleep(5) # Wait for ChromaDB

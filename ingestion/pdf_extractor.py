@@ -9,7 +9,9 @@ class PDFExtractor:
     MAX_CHARS = 3000
     TIMEOUT = 30
 
-    def __init__(self):
+    def __init__(self, max_pages: int = 2, max_chars: int = 3000):
+        self.MAX_PAGES = max_pages
+        self.MAX_CHARS = max_chars
         self.logger = get_logger("ingestion.pdf")
 
     def extract(self, pdf_url: str) -> str:

@@ -39,17 +39,6 @@ export default function Layout() {
             <span className="font-body-md">Papers</span>
           </Link>
           <Link
-            to="/search"
-            className={`p-3 flex items-center gap-3 no-round transition-all ${
-              isActive('/search')
-                ? 'bg-primary text-on-primary border-2 border-black active:translate-x-1 active:translate-y-1 active:shadow-none'
-                : 'text-ink-primary hover:bg-secondary-container hover:translate-x-1 hover:translate-y-1'
-            }`}
-          >
-            <span className="material-symbols-outlined">search</span>
-            <span className="font-body-md">Search</span>
-          </Link>
-          <Link
             to="/ask"
             className={`p-3 flex items-center gap-3 no-round transition-all ${
               isActive('/ask')

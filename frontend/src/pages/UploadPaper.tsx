@@ -1,11 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 
 const PIPELINE_STEPS = [
-  { label: 'VALIDATING PDF', status: 'done' },
-  { label: 'EXTRACTING TEXT', status: 'active', progress: 75 },
-  { label: 'ANALYZING CITATIONS', status: 'waiting' },
-  { label: 'GENERATING SUMMARY', status: 'waiting' },
-  { label: 'INDEXING EMBEDDINGS', status: 'waiting' },
+  { label: 'VALIDATING PDF', status: 'waiting', progress: 0 },
+  { label: 'EXTRACTING TEXT', status: 'waiting', progress: 0 },
+  { label: 'ANALYZING CITATIONS', status: 'waiting', progress: 0 },
+  { label: 'GENERATING SUMMARY', status: 'waiting', progress: 0 },
+  { label: 'INDEXING EMBEDDINGS', status: 'waiting', progress: 0 },
 ];
 
 export default function UploadPaper() {

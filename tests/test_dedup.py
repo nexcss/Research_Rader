@@ -10,14 +10,35 @@ def mock_storage():
 
 @pytest.fixture
 def dedup_engine(mock_storage):
-    # Mock config.yaml to provide a consistent threshold
-    with open("config.yaml", "w") as f:
-        f.write("""
+    # Preserve original config.yaml
+    original_content = None
+    try:
+        with open("config.yaml", "r") as f:
+            original_content = f.read()
+    except Exception:
+        pass
+
+    try:
+        with open("config.yaml", "w") as f:
+            f.write("""queries:
+  - "deep learning"
+  - "machine learning"
+
+pipeline:
+  max_results_per_query: 5
+  since_days: 7
+  pdf_max_pages: 2
+  pdf_max_chars: 3000
+
 deduplication:
   semantic_similarity_threshold: 0.97
   archival_age_years: 2
 """)
-    return DeduplicationEngine(mock_storage)
+        yield DeduplicationEngine(mock_storage)
+    finally:
+        if original_content is not None:
+            with open("config.yaml", "w") as f:
+                f.write(original_content)
 
 @pytest.fixture
 def base_paper():

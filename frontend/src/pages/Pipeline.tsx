@@ -1,37 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 type RunRecord = { id: string; initiated: string; operation: string; papers: number; };
 
-
-
-const LOG_MSGS = [
-  '[LOG-218] INGESTING "Attention Is All You Need"...',
-  '[LOG-219] METADATA EXTRACTED...',
-  '[LOG-220] EXTRACTING METADATA...',
-  '[LOG-221] SUMMARY GENERATED...',
-  '[LOG-222] EMBEDDINGS INDEXED...',
-  '[LOG-223] AWAITING NEXT BATCH...',
-];
-
 export default function Pipeline() {
   const [status, setStatus] = useState<any>(null);
-  const [logIdx, setLogIdx] = useState(0);
-  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [history, setHistory] = useState<RunRecord[]>([]);
-  
+
   const [ingestRunId, setIngestRunId] = useState<string | null>(null);
   const [ingestProgress, setIngestProgress] = useState<number | null>(null);
 
   const [repairRunId, setRepairRunId] = useState<string | null>(null);
   const [repairProgress, setRepairProgress] = useState<number | null>(null);
 
-  useEffect(() => {
-    fetch('http://localhost:8000/api/pipeline')
-      .then(res => res.json())
-      .then(data => setStatus(data))
-      .catch(console.error);
+  const [activeStatusText, setActiveStatusText] = useState<string | null>(null);
+  const [lastRunResult, setLastRunResult] = useState<{
+    type: string;
+    success: boolean;
+    timestamp: string;
+    statusText: string;
+  } | null>(null);
 
+  const fetchHistory = () => {
     fetch('http://localhost:8000/api/pipeline/history')
       .then(res => res.json())
       .then(data => {
@@ -46,9 +36,15 @@ export default function Pipeline() {
         }
       })
       .catch(console.error);
+  };
 
-    tickRef.current = setInterval(() => setLogIdx(i => (i + 1) % LOG_MSGS.length), 2000);
-    return () => { if (tickRef.current) clearInterval(tickRef.current); };
+  useEffect(() => {
+    fetch('http://localhost:8000/api/pipeline')
+      .then(res => res.json())
+      .then(data => setStatus(data))
+      .catch(console.error);
+
+    fetchHistory();
   }, []);
 
   useEffect(() => {
@@ -57,11 +53,20 @@ export default function Pipeline() {
         fetch(`http://localhost:8000/api/pipeline/progress/${encodeURIComponent(ingestRunId)}`)
           .then(res => res.json())
           .then(data => {
-            if (data.status === "Completed") {
+            if (data.status === "Completed" || data.status?.startsWith("Failed")) {
+              setLastRunResult({
+                type: "Ingestion Sequence",
+                success: data.status === "Completed",
+                timestamp: new Date().toLocaleString(),
+                statusText: data.status
+              });
               setIngestRunId(null);
               setIngestProgress(null);
+              setActiveStatusText(null);
+              fetchHistory();
             } else {
               setIngestProgress(data.progress);
+              setActiveStatusText(data.status);
             }
           }).catch(console.error);
       }
@@ -69,11 +74,20 @@ export default function Pipeline() {
         fetch(`http://localhost:8000/api/pipeline/progress/${encodeURIComponent(repairRunId)}`)
           .then(res => res.json())
           .then(data => {
-            if (data.status === "Completed") {
+            if (data.status === "Completed" || data.status?.startsWith("Failed")) {
+              setLastRunResult({
+                type: "Repair Sequence",
+                success: data.status === "Completed",
+                timestamp: new Date().toLocaleString(),
+                statusText: data.status
+              });
               setRepairRunId(null);
               setRepairProgress(null);
+              setActiveStatusText(null);
+              fetchHistory();
             } else {
               setRepairProgress(data.progress);
+              setActiveStatusText(data.status);
             }
           }).catch(console.error);
       }
@@ -83,36 +97,44 @@ export default function Pipeline() {
 
   const runIngestion = () => {
     fetch('http://localhost:8000/api/pipeline/run', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
+      .then(async res => {
+        const data = await res.json();
+        if (res.status === 409) {
+          setLastRunResult({
+            type: "Ingestion Sequence",
+            success: false,
+            timestamp: new Date().toLocaleString(),
+            statusText: data.message || "A pipeline sequence is already running"
+          });
+          return;
+        }
         const id = data.run_id;
-        const newRun: RunRecord = {
-          id: id,
-          initiated: new Date().toLocaleString(),
-          operation: 'FULL_INGESTION (Running)',
-          papers: 0,
-        };
-        setHistory(prev => [newRun, ...prev]);
         setIngestRunId(id);
         setIngestProgress(0);
+        setActiveStatusText('Starting Ingestion...');
+        fetchHistory();
       })
       .catch(console.error);
   };
 
   const runRepair = () => {
     fetch('http://localhost:8000/api/pipeline/repair', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
+      .then(async res => {
+        const data = await res.json();
+        if (res.status === 409) {
+          setLastRunResult({
+            type: "Repair Sequence",
+            success: false,
+            timestamp: new Date().toLocaleString(),
+            statusText: data.message || "A pipeline sequence is already running"
+          });
+          return;
+        }
         const id = data.run_id;
-        const newRun: RunRecord = {
-          id: id,
-          initiated: new Date().toLocaleString(),
-          operation: 'REPAIR_SUMMARIES (Running)',
-          papers: 0,
-        };
-        setHistory(prev => [newRun, ...prev]);
         setRepairRunId(id);
         setRepairProgress(0);
+        setActiveStatusText('Starting Repair...');
+        fetchHistory();
       })
       .catch(console.error);
   };
@@ -177,11 +199,31 @@ export default function Pipeline() {
         </div>
       </div>
 
-      {/* Live Stream Ticker */}
-      <div className="bg-black text-white neo-border-thick p-4 overflow-hidden">
-        <span className="font-label-sm opacity-50 mr-4">LIVE PIPELINE STREAM:</span>
-        <span className="font-label-sm">{LOG_MSGS[logIdx]}</span>
-      </div>
+      {/* Live Stream Ticker - Only visible during active run */}
+      {activeStatusText && (
+        <div className="bg-black text-white neo-border-thick p-4 overflow-hidden">
+          <span className="font-label-sm opacity-50 mr-4">LIVE PIPELINE STREAM:</span>
+          <span className="font-label-sm font-black uppercase">{activeStatusText}</span>
+        </div>
+      )}
+
+      {/* Last Execution Sequence Result Status Banner */}
+      {lastRunResult && (
+        <div className={`neo-border-thick p-4 flex items-center justify-between font-black uppercase ${lastRunResult.success ? 'bg-green-300 text-black' : 'bg-red-400 text-white'
+          }`}>
+          <div className="flex items-center gap-3">
+            <span className="material-symbols-outlined text-[24px]">
+              {lastRunResult.success ? 'check_circle' : 'error'}
+            </span>
+            <span className="font-label-sm text-[16px]">
+              {lastRunResult.type} {lastRunResult.success ? 'COMPLETED SUCCESSFULLY' : `FAILED: ${lastRunResult.statusText}`}
+            </span>
+          </div>
+          <span className="font-label-sm text-[13px] opacity-80">
+            COMPLETED AT: {lastRunResult.timestamp}
+          </span>
+        </div>
+      )}
 
       {/* Run History Table */}
       <div className="bg-white neo-border-thick neo-shadow-md">

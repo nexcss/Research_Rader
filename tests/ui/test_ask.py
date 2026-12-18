@@ -12,6 +12,9 @@ def test_ask_a_paper(browser_page):
     expect(page.get_by_text("Ask a Paper").first).to_be_visible()
     # Verify a selectbox (paper picker) exists
     expect(page.locator('select').first).to_be_visible()
+    # Verify tutor intro appears in the chat
+    expect(page.locator('text=TUTOR-AI').first).to_be_visible(timeout=10000)
     # Verify the question text input exists
-    question_input = page.locator('input[type="text"]').first
+    question_input = page.locator('input[placeholder*="Ask your tutor any question"]')
     expect(question_input).to_be_visible()
+
