@@ -1,12 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+type DailyIngestion = {
+  date: string;
+  day: string;
+  short_date: string;
+  count: number;
+};
+
 type Stats = {
   total_papers: number;
   summarized: number;
   this_week: number;
   system_status: string;
   monthly_tokens: number;
+  daily_ingestion?: DailyIngestion[];
 };
 
 export default function Dashboard() {
@@ -48,6 +56,18 @@ export default function Dashboard() {
   if (!stats) return <div className="p-8 font-label-sm uppercase">Loading Core Data...</div>;
 
   const tokenQuotaPercent = Math.min(Math.round((stats.monthly_tokens / 100000) * 100), 100);
+  const daysLeftInMonth = Math.max(1, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate());
+
+  const dailyData = stats.daily_ingestion || [];
+  const maxCount = Math.max(...dailyData.map(d => d.count), 1);
+  const points = dailyData.map((d, idx) => {
+    const x = dailyData.length > 1 ? (idx / (dailyData.length - 1)) * 660 + 20 : 350;
+    const y = 170 - (d.count / maxCount) * 130;
+    return { ...d, x, y };
+  });
+  const pathD = points.length > 0
+    ? `M ${points.map(p => `${p.x} ${p.y}`).join(' L ')}`
+    : 'M 0 170 L 700 170';
 
   return (
     <>
@@ -62,7 +82,7 @@ export default function Dashboard() {
           <span className="text-[64px] font-black leading-none">{stats.total_papers}</span>
           <div className="flex items-center gap-1 mt-auto font-label-sm opacity-70">
             <span className="material-symbols-outlined text-[14px]">trending_up</span>
-            +12% vs last month
+            {stats.this_week} added this week
           </div>
         </div>
         <div className="bg-white neo-border-thick neo-shadow-lg p-6 flex flex-col gap-2 hover:-translate-y-1 hover:-translate-x-1 hover:shadow-[10px_10px_0px_0px_#000000] transition-all">
@@ -70,7 +90,7 @@ export default function Dashboard() {
           <span className="text-[64px] font-black leading-none">{stats.summarized}</span>
           <div className="flex items-center gap-1 mt-auto font-label-sm opacity-70">
             <span className="material-symbols-outlined text-[14px]">bar_chart</span>
-            7.5 Ratio
+            {stats.total_papers > 0 ? `${Math.round((stats.summarized / stats.total_papers) * 100)}% Coverage` : '0% Coverage'}
           </div>
         </div>
         <div className="bg-white neo-border-thick neo-shadow-lg p-6 flex flex-col gap-2 hover:-translate-y-1 hover:-translate-x-1 hover:shadow-[10px_10px_0px_0px_#000000] transition-all">
@@ -78,7 +98,7 @@ export default function Dashboard() {
           <span className="text-[64px] font-black leading-none">{stats.this_week}</span>
           <div className="flex items-center gap-1 mt-auto font-label-sm opacity-70">
             <span className="material-symbols-outlined text-[14px]">schedule</span>
-            Awaiting feed
+            {stats.this_week > 0 ? `${stats.this_week} Ingested` : 'Awaiting feed'}
           </div>
         </div>
         <div className="bg-primary text-white neo-border-thick neo-shadow-lg p-6 flex flex-col items-center justify-center gap-2 hover:-translate-y-1 hover:-translate-x-1 hover:shadow-[10px_10px_0px_0px_#000000] transition-all">
@@ -102,7 +122,7 @@ export default function Dashboard() {
             </div>
             <p className="font-label-sm text-[10px] mt-1 opacity-70">{stats.monthly_tokens.toLocaleString()} tokens used</p>
           </div>
-          <p className="font-label-sm opacity-60 text-[11px] leading-relaxed">Next reset in 12 days. System performance optimized for current load capacity.</p>
+          <p className="font-label-sm opacity-60 text-[11px] leading-relaxed">Next reset in {daysLeftInMonth} days. System performance optimized for current load capacity.</p>
         </div>
 
         <div className="lg:col-span-2 bg-white neo-border-thick neo-shadow-lg p-8 flex flex-col">
@@ -110,13 +130,29 @@ export default function Dashboard() {
             <h3 className="text-[24px] font-black uppercase">Paper Ingestion (14 Days)</h3>
             <span className="font-label-sm bg-black text-white px-2 py-1">REALTIME_LOG</span>
           </div>
-          <div className="flex-grow flex items-end w-full">
+          <div className="flex-grow flex flex-col justify-end w-full">
             <svg className="w-full h-48 overflow-visible" preserveAspectRatio="none" viewBox="0 0 700 200">
-              <path d="M 0 180 L 50 150 L 100 170 L 150 100 L 200 120 L 250 40 L 300 80 L 350 60 L 400 140 L 450 110 L 500 160 L 550 30 L 600 50 L 650 70 L 700 60" fill="none" stroke="black" strokeLinejoin="miter" strokeWidth="5"/>
+              <line x1="0" y1="170" x2="700" y2="170" stroke="#000000" strokeWidth="2" strokeDasharray="4 4" opacity="0.3" />
+              <path d={pathD} fill="none" stroke="black" strokeLinejoin="miter" strokeWidth="4"/>
+              {points.map((p, idx) => (
+                <g key={idx}>
+                  <circle cx={p.x} cy={p.y} r={p.count > 0 ? "5" : "3"} fill={p.count > 0 ? "black" : "#aaa"} stroke="white" strokeWidth="2" />
+                  {p.count > 0 && (
+                    <text x={p.x} y={p.y - 10} textAnchor="middle" fontSize="12" fontWeight="900" fill="black">
+                      {p.count}
+                    </text>
+                  )}
+                </g>
+              ))}
             </svg>
           </div>
-          <div className="grid grid-cols-7 text-center font-label-sm opacity-50 mt-2">
-            {['MON','TUE','WED','THU','FRI','SAT','SUN'].map(d => <span key={d}>{d}</span>)}
+          <div className="grid grid-cols-7 sm:grid-cols-14 text-center font-label-sm opacity-70 mt-3 pt-2 border-t border-black/20 text-[11px]">
+            {dailyData.map((d, idx) => (
+              <div key={idx} className="flex flex-col items-center">
+                <span className="font-bold">{d.day}</span>
+                <span className="text-[9px] opacity-60">{d.short_date}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -124,7 +160,7 @@ export default function Dashboard() {
       <div className="relative overflow-hidden bg-black text-white neo-border-thick neo-shadow-lg flex flex-col items-center justify-center p-8 text-center gap-4">
         <span className="material-symbols-outlined text-[64px]" style={{fontVariationSettings: "'FILL' 1"}}>terminal</span>
         <h4 className="text-[32px] font-black uppercase">Core Processor Active</h4>
-        <p className="max-w-xs font-body-md">The ResearchRadar neural core is scanning 4,200+ preprint servers globally. New data packets incoming in 04m 22s.</p>
+        <p className="max-w-md font-body-md">The ResearchRadar neural core is live with {stats.total_papers} indexed papers ({stats.summarized} summarized). Automated pipelines ready.</p>
         <Link
           to="/pipeline"
           className="mt-4 px-8 py-3 bg-white text-black font-black uppercase neo-border-thick neo-shadow-sm hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all block text-center"

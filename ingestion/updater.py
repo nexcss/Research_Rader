@@ -1,6 +1,5 @@
 import re
 
-import os
 
 import yaml
 from dotenv import load_dotenv
@@ -22,11 +21,10 @@ class UpdateChecker:
         with open(config_path, "r") as f:
             self.config = yaml.safe_load(f)
 
+        from utils.logger import get_logger
+        self.logger = get_logger("ingestion.updater")
         self.arxiv_client = ArxivClient()
-        self.pdf_extractor = PDFExtractor(
-            max_pages=self.config["pipeline"]["pdf_max_pages"],
-            max_chars=self.config["pipeline"]["pdf_max_chars"],
-        )
+        self.pdf_extractor = PDFExtractor()
         self.openalex_client = OpenAlexClient()
 
     def check_for_updates(self, arxiv_ids: list[str] = None) -> dict:
@@ -82,8 +80,9 @@ class UpdateChecker:
                     # Check if version has increased
                     current_version = stored.get("version", 1)
                     if new_version > current_version:
-                        # Re-extract PDF text
-                        pdf_text = self.pdf_extractor.extract(arxiv_id)
+                        # Re-extract PDF text using valid PDF URL
+                        pdf_url = getattr(result, "pdf_url", None) or f"https://arxiv.org/pdf/{arxiv_id}v{new_version}.pdf"
+                        pdf_text = self.pdf_extractor.extract(pdf_url)
 
                         # Build updated paper dict
                         updated_paper = {
@@ -122,7 +121,8 @@ class UpdateChecker:
                     # Update last_checked regardless of version change
                     self.storage.update_last_checked(arxiv_id)
 
-                except Exception:
+                except Exception as e:
+                    self.logger.error(f"Update check failed for arXiv paper {arxiv_id}: {e}", exc_info=True)
                     errors += 1
                     continue
 
