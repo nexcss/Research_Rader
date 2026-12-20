@@ -5,7 +5,8 @@ High-level API for querying logs and generating analytics.
 
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, or_
-from storage.models import Event, AuditLog, MetricsDaily, Paper
+# from storage.models import Event, AuditLog, MetricsDaily, Paper
+from storage.models import Event, AuditLog, Paper
 from datetime import datetime, timedelta, date
 from typing import List, Dict, Any, Optional
 import logging
@@ -220,55 +221,5 @@ END REPORT
             .all()
     
     # ========================================================================
-    # Analytics & Metrics
+    # Analytics & Metrics (MetricsDaily removed as unused)
     # ========================================================================
-    
-    def get_metrics_range(self, start_date: datetime, 
-                         end_date: datetime) -> List[MetricsDaily]:
-        """Get aggregated daily metrics for a date range."""
-        return self.session.query(MetricsDaily)\
-            .filter(and_(
-                MetricsDaily.date >= start_date.date(),
-                MetricsDaily.date <= end_date.date()
-            ))\
-            .order_by(MetricsDaily.date)\
-            .all()
-    
-    def aggregate_metrics(self, run_id: str) -> Dict[str, Any]:
-        """Compute metrics for a run and upsert into metrics_daily."""
-        
-        summary = self.get_run_summary(run_id)
-        if 'error' in summary:
-            return summary
-        
-        try:
-            date_str = run_id.split('_')[1]  # '2026-09-25'
-            run_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-        except (IndexError, ValueError):
-            run_date = date.today()
-        
-        existing = self.session.query(MetricsDaily)\
-            .filter(MetricsDaily.date == run_date)\
-            .first()
-        
-        if existing:
-            existing.papers_discovered += summary['papers_discovered']
-            existing.papers_deduplicated += summary['papers_deduplicated']
-            existing.papers_summarized += summary['summaries_generated']
-            existing.errors_count += summary['errors']
-            existing.warnings_count += summary['warnings']
-            existing.run_success = summary['errors'] == 0
-        else:
-            existing = MetricsDaily(
-                date=run_date,
-                papers_discovered=summary['papers_discovered'],
-                papers_deduplicated=summary['papers_deduplicated'],
-                papers_summarized=summary['summaries_generated'],
-                errors_count=summary['errors'],
-                warnings_count=summary['warnings'],
-                run_success=summary['errors'] == 0
-            )
-            self.session.add(existing)
-        
-        self.session.commit()
-        return existing.to_dict()

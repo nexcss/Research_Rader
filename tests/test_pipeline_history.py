@@ -52,7 +52,7 @@ def test_api_concurrency():
     storage.cleanup_orphaned_runs()
     
     # Create active run
-    log_id = storage.create_run_log(status="Running Ingestion Pipeline...")
+    log_id = storage.create_run_log(status="Running")
     
     # Attempting to trigger run while running should return 409
     res = client.post("/api/pipeline/run")

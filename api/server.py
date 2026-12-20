@@ -350,7 +350,10 @@ async def run_pipeline(req: PipelineRunRequest = None):
     if storage.is_pipeline_running():
         return JSONResponse(status_code=409, content={"status": "REJECTED", "message": "A pipeline sequence is already running"})
         
-    db_id = storage.create_run_log(status="Running", notes=f"Pipeline {run_type} run started", run_type=run_type, query_text=query)
+    with storage.Session() as session:
+        import uuid
+        run_uuid = str(uuid.uuid4())
+        db_id = storage.create_run_log(status="Running", notes=f"Pipeline {run_type} run started", run_type=run_type, query_text=query, run_id=run_uuid)
     
     async def _run_pipeline_bg(log_id: int):
         try:
@@ -362,18 +365,18 @@ async def run_pipeline(req: PipelineRunRequest = None):
             storage.update_run_log(log_id, status=f"Failed: {e}")
 
     asyncio.create_task(_run_pipeline_bg(db_id))
-    return {"status": "STARTED", "run_id": str(db_id)}
+    return {"status": "STARTED", "run_id": run_uuid}
 
 
 @app.post("/api/pipeline/repair")
 async def run_repair():
     if storage.is_pipeline_running():
-        with storage.Session() as session:
-            from storage.models import RunLog
-            session.query(RunLog).filter(RunLog.status.in_(["Running", "Repairing"])).update({RunLog.status: "Completed"})
-            session.commit()
-    db_id = storage.create_run_log(status="Repairing", notes="Repair summaries started")
-    
+        return JSONResponse(status_code=409, content={"status": "REJECTED", "message": "A pipeline sequence is already running"})
+    with storage.Session() as session:
+        import uuid
+        run_uuid = str(uuid.uuid4())
+        db_id = storage.create_run_log(status="Repairing", notes="Repair summaries started", run_id=run_uuid)
+
     async def _run_repair_bg(log_id: int):
         try:
             from agent.summarizer import SummarizationAgent
@@ -384,7 +387,7 @@ async def run_repair():
             storage.update_run_log(log_id, status=f"Failed: {e}")
 
     asyncio.create_task(_run_repair_bg(db_id))
-    return {"status": "STARTED", "run_id": str(db_id)}
+    return {"status": "STARTED", "run_id": run_uuid}
 
 
 @app.get("/api/pipeline/history")
