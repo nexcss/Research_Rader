@@ -61,7 +61,6 @@ def parse_args(args=None):
     parser = argparse.ArgumentParser(description="ResearchRadar Unified System Launcher")
     parser.add_argument("--no-backend", action="store_true", help="Disable FastAPI backend server")
     parser.add_argument("--no-frontend", action="store_true", help="Disable React frontend server")
-    parser.add_argument("--no-daemon", action="store_true", help="Disable scheduler daemon")
     parser.add_argument("--no-open", action="store_true", help="Do not automatically open web browser")
     parser.add_argument("--port-backend", type=int, default=8000, help="Port for FastAPI backend (default: 8000)")
     parser.add_argument("--port-frontend", type=int, default=3000, help="Port for React frontend (default: 3000)")
@@ -142,14 +141,6 @@ def main():
         p_frontend = subprocess.Popen(cmd, cwd=PROJECT_ROOT / "frontend", stdout=frontend_log, stderr=frontend_log, env=env)
         processes.append(p_frontend)
         print(f"[✓] React Frontend starting  ──► http://localhost:{args.port_frontend} (log: logs/frontend.log)")
-
-    # 3. Scheduler Daemon
-    if not args.no_daemon:
-        scheduler_log = open(logs_dir / "scheduler.log", "a")
-        cmd = [python_bin, "main.py", "--daemon"]
-        p_scheduler = subprocess.Popen(cmd, cwd=PROJECT_ROOT, stdout=scheduler_log, stderr=scheduler_log)
-        processes.append(p_scheduler)
-        print("[✓] Scheduler Daemon starting ──► Active paper tracker (log: logs/scheduler.log)")
 
     print("============================================")
     print("⏳ Waiting for services to become healthy...")

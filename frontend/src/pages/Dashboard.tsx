@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { API_BASE } from '../config';
 
 type DailyIngestion = {
   date: string;
@@ -12,8 +13,8 @@ type Stats = {
   total_papers: number;
   summarized: number;
   this_week: number;
-  system_status: string;
   monthly_tokens: number;
+  token_limit: number;
   daily_ingestion?: DailyIngestion[];
 };
 
@@ -22,7 +23,7 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('http://localhost:8000/api/stats')
+    fetch(`${API_BASE}/api/stats`)
       .then(res => {
         if (!res.ok) {
           throw new Error(`HTTP error! status: ${res.status}`);
@@ -44,7 +45,7 @@ export default function Dashboard() {
           <p className="font-label-sm uppercase">Failed to connect to the backend server.</p>
           <p className="font-body-md mt-2 text-[12px] opacity-70">Error: {error}</p>
           <p className="font-body-md mt-4 text-[13px]">
-            Please ensure that the FastAPI backend server is running at <code className="bg-white/50 px-1 py-0.5">http://localhost:8000</code>.
+            Please ensure that the FastAPI backend server is running at <code className="bg-white/50 px-1 py-0.5">{API_BASE}</code>.
             You can start it by running:
             <code className="block bg-black text-white p-3 mt-2 font-mono text-[12px]">uvicorn api.server:app --reload --port 8000</code>
           </p>
@@ -55,7 +56,8 @@ export default function Dashboard() {
 
   if (!stats) return <div className="p-8 font-label-sm uppercase">Loading Core Data...</div>;
 
-  const tokenQuotaPercent = Math.min(Math.round((stats.monthly_tokens / 100000) * 100), 100);
+  const tokenLimit = stats.token_limit || 1;
+  const tokenQuotaPercent = Math.min(Math.round((stats.monthly_tokens / tokenLimit) * 100), 100);
   const daysLeftInMonth = Math.max(1, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate());
 
   const dailyData = stats.daily_ingestion || [];
@@ -73,7 +75,6 @@ export default function Dashboard() {
     <>
       <div className="flex justify-between items-end border-b-4 border-black pb-4">
         <h2 className="font-headline-lg text-[72px] font-black uppercase leading-none">SYSTEM.OVERVIEW</h2>
-        <span className="font-label-sm">v4.2.0</span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -102,9 +103,11 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="bg-primary text-white neo-border-thick neo-shadow-lg p-6 flex flex-col items-center justify-center gap-2 hover:-translate-y-1 hover:-translate-x-1 hover:shadow-[10px_10px_0px_0px_#000000] transition-all">
-          <span className="font-label-sm uppercase opacity-60">System Health</span>
-          <span className="material-symbols-outlined text-[80px]" style={{fontVariationSettings: "'FILL' 1"}}>check_circle</span>
-          <span className="font-body-md font-black uppercase tracking-widest mt-2">{stats.system_status}</span>
+          <span className="font-label-sm uppercase opacity-60">Monthly Tokens</span>
+          <span className="text-[48px] font-black leading-none">{stats.monthly_tokens.toLocaleString()}</span>
+          <span className="font-label-sm uppercase tracking-widest mt-2 text-center">
+            {tokenQuotaPercent}% of {tokenLimit.toLocaleString()} limit
+          </span>
         </div>
       </div>
 
@@ -115,14 +118,14 @@ export default function Dashboard() {
           </div>
           <div className="space-y-2">
             <div className="flex justify-between font-black uppercase text-[14px]">
-              <span>Token Quota (100k)</span><span>{tokenQuotaPercent}%</span>
+              <span>Token Quota ({tokenLimit.toLocaleString()})</span><span>{tokenQuotaPercent}%</span>
             </div>
             <div className="w-full h-8 neo-border-thin bg-white overflow-hidden">
               <div className="bg-black h-full" style={{width: `${tokenQuotaPercent}%`}}></div>
             </div>
             <p className="font-label-sm text-[10px] mt-1 opacity-70">{stats.monthly_tokens.toLocaleString()} tokens used</p>
           </div>
-          <p className="font-label-sm opacity-60 text-[11px] leading-relaxed">Next reset in {daysLeftInMonth} days. System performance optimized for current load capacity.</p>
+          <p className="font-label-sm opacity-60 text-[11px] leading-relaxed">Next reset in {daysLeftInMonth} days.</p>
         </div>
 
         <div className="lg:col-span-2 bg-white neo-border-thick neo-shadow-lg p-8 flex flex-col">
@@ -159,8 +162,8 @@ export default function Dashboard() {
 
       <div className="relative overflow-hidden bg-black text-white neo-border-thick neo-shadow-lg flex flex-col items-center justify-center p-8 text-center gap-4">
         <span className="material-symbols-outlined text-[64px]" style={{fontVariationSettings: "'FILL' 1"}}>terminal</span>
-        <h4 className="text-[32px] font-black uppercase">Core Processor Active</h4>
-        <p className="max-w-md font-body-md">The ResearchRadar neural core is live with {stats.total_papers} indexed papers ({stats.summarized} summarized). Automated pipelines ready.</p>
+        <h4 className="text-[32px] font-black uppercase">Indexed Corpus</h4>
+        <p className="max-w-md font-body-md">{stats.total_papers} indexed papers, {stats.summarized} summarized.</p>
         <Link
           to="/pipeline"
           className="mt-4 px-8 py-3 bg-white text-black font-black uppercase neo-border-thick neo-shadow-sm hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all block text-center"

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { API_BASE } from '../config';
 
 type Paper = {
   arxiv_id: string;
@@ -15,8 +16,6 @@ type Paper = {
   pdf_url?: string;
   abstract?: string;
 };
-
-const FILTER_TAGS = ['CS.LG', 'CS.AI', 'CS.CV'];
 
 export default function PapersList() {
   const navigate = useNavigate();
@@ -35,7 +34,7 @@ export default function PapersList() {
 
   const fetchAllPapers = () => {
     setLoading(true);
-    fetch('http://localhost:8000/api/papers')
+    fetch(`${API_BASE}/api/papers`)
       .then(res => res.json())
       .then(data => {
         setPapers(data.papers || []);
@@ -53,13 +52,13 @@ export default function PapersList() {
     }
     setLoading(true);
     setActiveSearchTerm(trimmed);
-    fetch(`http://localhost:8000/api/search?q=${encodeURIComponent(trimmed)}`)
+    fetch(`${API_BASE}/api/search?q=${encodeURIComponent(trimmed)}`)
       .then(res => res.json())
       .then(data => {
         const results = (data.results || []).map((r: any) => ({
           ...r,
           authors: r.authors || r.author || 'Unknown',
-          categories: r.categories || r.tag || 'CS.AI',
+          categories: r.categories || r.tag || '',
           published: r.published || (r.year ? `${r.year}-01-01` : 'N/A'),
           summary_status: r.summary_status || (r.summary ? (r.summary === 'STATUS_HOLD' ? 'STATUS_HOLD' : 'COMPLETED') : 'PENDING'),
         }));
@@ -76,7 +75,7 @@ export default function PapersList() {
   const handlePaperClick = (arxivId: string) => {
     setSelectedPaperId(arxivId);
     setFetchingDetails(true);
-    fetch(`http://localhost:8000/api/papers/${arxivId}`)
+    fetch(`${API_BASE}/api/papers/${arxivId}`)
       .then(res => res.json())
       .then(data => {
         setSelectedPaperDetails(data);
@@ -87,11 +86,18 @@ export default function PapersList() {
 
   const handleSync = () => {
     setSyncing(true);
-    setSyncMessage("Sync process initiated with backend...");
-    fetch('http://localhost:8000/api/pipeline/run', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
-        setSyncMessage(data.message || "Sync triggered successfully!");
+    fetch(`${API_BASE}/api/pipeline/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ run_type: 'NORMAL', query: '' })
+    })
+      .then(async res => {
+        const data = await res.json();
+        if (!res.ok) {
+          setSyncMessage(data.message || `Request rejected (HTTP ${res.status})`);
+        } else {
+          setSyncMessage(`Pipeline run started (ID: ${data.run_id})`);
+        }
         setTimeout(() => setSyncMessage(null), 4000);
       })
       .catch(() => {
@@ -111,8 +117,13 @@ export default function PapersList() {
     downloadAnchor.remove();
   };
 
+  const categoryOptions = Array.from(new Set(
+    papers.flatMap(p => (p.categories || p.tag || '').split(',').map(c => c.trim()).filter(Boolean))
+  ));
+
   const filtered = papers.filter(p => {
-    const catMatch = categoryFilter === 'ALL' || (p.categories || p.tag || '').includes(categoryFilter);
+    const cats = (p.categories || p.tag || '').split(',').map(c => c.trim());
+    const catMatch = categoryFilter === 'ALL' || cats.includes(categoryFilter);
     const statusMatch = statusFilter === 'ALL' || p.summary_status === statusFilter;
     return catMatch && statusMatch;
   });
@@ -138,7 +149,7 @@ export default function PapersList() {
             className="px-3 py-2 font-label-sm uppercase neo-border-thick bg-white hover:bg-secondary-container transition-all outline-none cursor-pointer"
           >
             <option value="ALL">All Categories</option>
-            {FILTER_TAGS.map(tag => (
+            {categoryOptions.map(tag => (
               <option key={tag} value={tag}>{tag}</option>
             ))}
           </select>
@@ -262,12 +273,11 @@ export default function PapersList() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <span className="font-label-sm bg-black text-white px-2 py-1">{paper.published?.slice(0,10) || 'N/A'}</span>
-                  <button onClick={(e) => e.stopPropagation()} className="material-symbols-outlined text-[20px] hover:opacity-60 transition-opacity flex-shrink-0">bookmark</button>
                 </div>
                 <h3 className="font-black text-[16px] uppercase leading-tight flex-grow">{paper.title}</h3>
                 <p className="font-body-md opacity-60 text-[13px]">{paper.authors || paper.author}</p>
                 <div className="flex items-center justify-between pt-3 border-t-2 border-black font-label-sm">
-                  <span className="px-2 py-1 neo-border-thin">{paper.categories || paper.tag || 'CS.AI'}</span>
+                  <span className="px-2 py-1 neo-border-thin">{paper.categories || paper.tag || 'Uncategorized'}</span>
                   <span className={`px-2 py-1 neo-border-thin ${
                     paper.summary_status === 'COMPLETED' ? 'bg-green-300' : 'bg-yellow-300'
                   }`}>{paper.summary_status}</span>
@@ -301,26 +311,6 @@ export default function PapersList() {
               </div>
             );
           })}
-
-          {/* HOT TOPIC card (Math.random() animation preserved as required) */}
-          <div className="bg-black text-white neo-border-thick neo-shadow-md p-6 flex flex-col gap-4">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-red-400 text-[18px]" style={{fontVariationSettings: "'FILL' 1"}}>local_fire_department</span>
-              <span className="font-label-sm opacity-60">HOT TOPIC</span>
-            </div>
-            <h3 className="font-black text-[20px] uppercase leading-tight">Multi-Agent Collaboration in Reasoning Tasks</h3>
-            <div className="flex-grow flex items-center justify-center">
-              <div className="grid grid-cols-4 gap-1">
-                {Array.from({length: 12}).map((_, i) => <div key={i} className="w-5 h-8 border border-white" style={{opacity: Math.random() * 0.7 + 0.3}}></div>)}
-              </div>
-            </div>
-            <button
-              onClick={() => navigate('/queries')}
-              className="w-full py-3 bg-white text-black font-black uppercase neo-border-thin hover:bg-gray-100 transition-colors"
-            >
-              Explore Newest Trends
-            </button>
-          </div>
         </div>
       )}
 

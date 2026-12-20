@@ -1,5 +1,5 @@
-from datetime import datetime, date, timezone
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, ForeignKey, Index, Float, Date
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, ForeignKey, Index, Float
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -111,40 +111,15 @@ class AuditLog(Base):
         }
 
 
-class MetricsDaily(Base):
-    """Pre-aggregated daily metrics for fast dashboard queries."""
-    __tablename__ = 'metrics_daily'
-
-    date = Column(Date, primary_key=True, index=True)
-    papers_discovered = Column(Integer, default=0)
-    papers_deduplicated = Column(Integer, default=0)
-    papers_summarized = Column(Integer, default=0)
-    papers_updated = Column(Integer, default=0)
-    errors_count = Column(Integer, default=0)
-    warnings_count = Column(Integer, default=0)
-    run_success = Column(Boolean, nullable=True)
-    avg_processing_time_seconds = Column(Float, nullable=True)
-    sources_queried = Column(JSON, default={})  # {arxiv: 5, semantic_scholar: 3}
-
-    def to_dict(self):
-        return {
-            'date': self.date.isoformat() if self.date else None,
-            'papers_discovered': self.papers_discovered,
-            'papers_deduplicated': self.papers_deduplicated,
-            'papers_summarized': self.papers_summarized,
-            'papers_updated': self.papers_updated,
-            'errors_count': self.errors_count,
-            'warnings_count': self.warnings_count,
-            'run_success': self.run_success,
-            'avg_processing_time_seconds': self.avg_processing_time_seconds,
-            'sources_queried': self.sources_queried,
-        }
 
 
 class RunLog(Base):
     __tablename__ = "run_logs"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(36), unique=True, index=True, nullable=True)
+    run_type = Column(String(50), default="NORMAL")
+    query_text = Column(String(500), nullable=True)
     run_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     status = Column(String(50))
     papers_found = Column(Integer, default=0)
@@ -161,12 +136,4 @@ class TokenUsage(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     date = Column(String(10), unique=True, nullable=False, index=True)  # 'YYYY-MM-DD'
     tokens_used = Column(Integer, default=0)
-
-
-class SavedQuery(Base):
-    __tablename__ = "saved_queries"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    query_text = Column(String(500), unique=True, nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.utcnow())
 

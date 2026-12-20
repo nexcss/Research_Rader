@@ -8,17 +8,15 @@ def test_parse_args_defaults():
     args = parse_args([])
     assert args.no_backend is False
     assert args.no_frontend is False
-    assert args.no_daemon is False
     assert args.no_open is False
     assert args.port_backend == 8000
     assert args.port_frontend == 3000
 
 
 def test_parse_args_overrides():
-    args = parse_args(["--no-frontend", "--no-daemon", "--port-backend", "9000"])
+    args = parse_args(["--no-frontend", "--port-backend", "9000"])
     assert args.no_backend is False
     assert args.no_frontend is True
-    assert args.no_daemon is True
     assert args.port_backend == 9000
 
 

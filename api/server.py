@@ -1,5 +1,15 @@
-from fastapi import FastAPI, HTTPException
+import os
+import yaml
+from pathlib import Path
+from datetime import datetime, timezone
+import asyncio
+import fitz
+
+from fastapi import FastAPI, HTTPException, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
 from storage.manager import StorageManager
 from utils.env_check import validate_env
 
@@ -7,7 +17,6 @@ _env_warnings = validate_env()
 
 app = FastAPI(title="ResearchRadar API")
 
-# Log any env warnings at startup
 for w in _env_warnings:
     print(w)
 
@@ -21,32 +30,35 @@ app.add_middleware(
 
 storage = StorageManager()
 
+def load_config():
+    config_path = Path(__file__).parent.parent / "config.yaml"
+    if config_path.exists():
+        with open(config_path, "r") as f:
+            return yaml.safe_load(f)
+    return {"queries": ["deep learning", "machine learning"]}
+
 @app.get("/api/stats")
 def get_stats():
     all_papers = storage.get_all_arxiv_ids()
     total_papers = len(all_papers)
-    needing_summary = storage.get_papers_needing_summary()
-    summarized = total_papers - len(needing_summary)
-    
+    summarized = storage.get_summarized_count()
     this_week = storage.get_papers_this_week()
     monthly_tokens = storage.get_monthly_token_usage()
     daily_ingestion = storage.get_daily_ingestion(days=14)
     
+    config = load_config()
+    token_limit = config.get("pipeline", {}).get("token_limit", 100000)
+
     return {
         "total_papers": total_papers,
         "summarized": summarized,
         "this_week": this_week,
-        "system_status": "Nominal",
         "monthly_tokens": monthly_tokens,
+        "token_limit": token_limit,
         "daily_ingestion": daily_ingestion,
         "categories": []
     }
 
-
-from pydantic import BaseModel
-import datetime
-
-from fastapi import FastAPI, File, Form, UploadFile
 
 class AskRequest(BaseModel):
     arxiv_id: str = ""
@@ -54,35 +66,44 @@ class AskRequest(BaseModel):
     query: str = ""
     history: list[dict] = []
 
+
 def serialize_paper(paper) -> dict:
     if isinstance(paper, dict):
         published_date = paper.get("published_date")
         created_at = paper.get("created_at")
         arxiv_id = paper.get("arxiv_id")
         title = paper.get("title")
-        authors = paper.get("authors") or "Unknown"
-        categories = paper.get("categories") or "cs.AI"
+        authors = paper.get("authors") or ""
+        categories = paper.get("categories") or ""
         abstract = paper.get("abstract") or ""
         pdf_text = paper.get("pdf_text") or ""
         summary = paper.get("summary") or ""
+        created_run_id = paper.get("created_run_id")
     else:
         published_date = paper.published_date
         created_at = paper.created_at
         arxiv_id = paper.arxiv_id
         title = paper.title
-        authors = paper.authors or "Unknown"
-        categories = paper.categories or "cs.AI"
+        authors = paper.authors or ""
+        categories = paper.categories or ""
         abstract = paper.abstract or ""
         pdf_text = getattr(paper, "pdf_text", "") or ""
         summary = getattr(paper, "summary", "") or ""
+        created_run_id = getattr(paper, "created_run_id", None)
 
-    year = published_date.year if published_date else (created_at.year if created_at else 2024)
-    published_str = published_date.strftime("%Y-%m-%d") if published_date else (created_at.strftime("%Y-%m-%d") if created_at else "Unknown")
+    year = published_date.year if published_date else (created_at.year if created_at else None)
+    published_str = published_date.strftime("%Y-%m-%d") if published_date else ""
     
     source_url = paper.get("source_url") if isinstance(paper, dict) else getattr(paper, "source_url", "")
     pdf_url = paper.get("pdf_url") if isinstance(paper, dict) else getattr(paper, "pdf_url", "")
     if not source_url and arxiv_id:
         source_url = f"https://arxiv.org/abs/{arxiv_id}"
+
+    summary_status = "PENDING"
+    if summary and summary != "STATUS_HOLD" and "Point 1" not in summary and "No summary" not in summary:
+        summary_status = "COMPLETED"
+    elif summary == "STATUS_HOLD":
+        summary_status = "STATUS_HOLD"
 
     return {
         "arxiv_id": arxiv_id,
@@ -96,59 +117,63 @@ def serialize_paper(paper) -> dict:
         "abstract": abstract,
         "pdf_text": pdf_text,
         "summary": summary,
+        "summary_status": summary_status,
         "source_url": source_url,
-        "pdf_url": pdf_url
+        "pdf_url": pdf_url,
+        "created_run_id": created_run_id
     }
 
 
 @app.get("/api/papers")
-def get_papers():
+def get_papers(run_id: str = None):
     papers = storage.get_all_papers()
-    needing_summary = {p['arxiv_id'] for p in storage.get_papers_needing_summary()}
-    
     papers_data = []
     for paper in papers:
         s = serialize_paper(paper)
-        s["summary_status"] = "PENDING" if s["arxiv_id"] in needing_summary else "COMPLETED"
+        if run_id and run_id != "all" and s.get("created_run_id") != run_id:
+            continue
         papers_data.append(s)
     return {"papers": papers_data}
+
 
 @app.get("/api/papers/{arxiv_id}")
 def get_paper_detail(arxiv_id: str):
     paper = storage.get_paper_by_arxiv_id(arxiv_id)
     if not paper:
-        # Fallback to mock for test or default values if not found in db
-        return serialize_paper({
-            "arxiv_id": arxiv_id,
-            "title": f"Paper Title for {arxiv_id}",
-            "authors": "Unknown Authors",
-            "abstract": "Abstract not available in DB.",
-            "pdf_text": "Full PDF text not available.",
-            "summary": "No summary generated.",
-            "published_date": None,
-            "categories": "cs.AI"
-        })
+        raise HTTPException(status_code=404, detail=f"Paper with ID '{arxiv_id}' was not found in storage.")
     return serialize_paper(paper)
 
+
 @app.get("/api/search")
-def search_papers(q: str):
-    # Semantic Search
+def search_papers(q: str, run_id: str = None):
     raw_results = storage.search_similar(q, n_results=10)
     results = []
+    seen_ids = set()
     for r in raw_results:
         arxiv_id = r.get("arxiv_id")
         paper = storage.get_paper_by_arxiv_id(arxiv_id)
         if paper:
-            results.append(serialize_paper(paper))
+            s = serialize_paper(paper)
+            if run_id and run_id != "all" and s.get("created_run_id") != run_id:
+                continue
+            if arxiv_id not in seen_ids:
+                seen_ids.add(arxiv_id)
+                results.append(s)
     
-    # Fallback to SQL Search if no results from vector DB
     if not results:
         with storage.Session() as session:
             from storage.models import Paper
-            sql_papers = session.query(Paper).filter(Paper.title.like(f"%{q}%") | Paper.abstract.like(f"%{q}%")).all()
+            query_filter = Paper.title.like(f"%{q}%") | Paper.abstract.like(f"%{q}%")
+            sql_papers = session.query(Paper).filter(query_filter).all()
             for p in sql_papers:
-                results.append(serialize_paper(p))
+                s = serialize_paper(p)
+                if run_id and run_id != "all" and s.get("created_run_id") != run_id:
+                    continue
+                if s["arxiv_id"] not in seen_ids:
+                    seen_ids.add(s["arxiv_id"])
+                    results.append(s)
     return {"results": results}
+
 
 @app.post("/api/papers/{arxiv_id}/intro")
 def get_paper_intro(arxiv_id: str):
@@ -161,6 +186,7 @@ def get_paper_intro(arxiv_id: str):
     summarizer = SummarizationAgent(storage)
     intro = summarizer.tutor_intro(serialized)
     return {"answer": intro, "paper": serialized}
+
 
 @app.post("/api/ask")
 def ask_paper(req: AskRequest):
@@ -186,12 +212,14 @@ def ask_paper(req: AskRequest):
     explanation = summarizer.explain_paper(serialized, question, history=req.history)
     return {"answer": explanation, "paper": serialized}
 
+
 class ArxivSearchRequest(BaseModel):
     query: str
 
+
 @app.post("/api/arxiv/search")
 def search_arxiv_external(req: ArxivSearchRequest):
-    if not req.query.trim() if hasattr(req.query, 'trim') else not req.query.strip():
+    if not req.query.strip():
         return {"results": []}
     from ingestion.arxiv_client import ArxivClient
     client = ArxivClient()
@@ -204,10 +232,11 @@ def search_arxiv_external(req: ArxivSearchRequest):
             "authors": p.get("authors"),
             "abstract": p.get("abstract"),
             "pdf_url": p.get("pdf_url"),
-            "published_date": str(p.get("published_date")),
+            "published_date": str(p.get("published_date") or ""),
             "categories": p.get("categories")
         })
     return {"results": formatted}
+
 
 class ArxivIngestRequest(BaseModel):
     arxiv_id: str
@@ -216,29 +245,37 @@ class ArxivIngestRequest(BaseModel):
     abstract: str = ""
     pdf_url: str = ""
     categories: str = ""
+    published_date: str = ""
+
 
 @app.post("/api/arxiv/ingest")
 def ingest_arxiv_paper(req: ArxivIngestRequest):
+    pub_date = None
+    if req.published_date:
+        try:
+            pub_date = datetime.fromisoformat(req.published_date)
+        except Exception:
+            pass
+
     paper_dict = {
         "arxiv_id": req.arxiv_id,
         "title": req.title or req.arxiv_id,
-        "authors": req.authors or "Unknown",
+        "authors": req.authors or "",
         "abstract": req.abstract or "",
         "pdf_url": req.pdf_url or f"https://arxiv.org/pdf/{req.arxiv_id}.pdf",
-        "categories": req.categories or "cs.AI",
-        "source_url": f"https://arxiv.org/abs/{req.arxiv_id}"
+        "categories": req.categories or "",
+        "source_url": f"https://arxiv.org/abs/{req.arxiv_id}",
+        "published_date": pub_date
     }
-    # Extract PDF text if possible
     try:
         from ingestion.pdf_extractor import PDFExtractor
         extractor = PDFExtractor()
         paper_dict["pdf_text"] = extractor.extract(paper_dict["pdf_url"])
-    except Exception as e:
+    except Exception:
         paper_dict["pdf_text"] = ""
 
     storage.upsert_paper(paper_dict)
     
-    # Generate initial summary
     try:
         from agent.summarizer import SummarizationAgent
         summarizer = SummarizationAgent(storage)
@@ -256,290 +293,119 @@ def ingest_arxiv_paper(req: ArxivIngestRequest):
     stored = storage.get_paper_by_arxiv_id(req.arxiv_id)
     return {"status": "SUCCESS", "paper": serialize_paper(stored or paper_dict)}
 
+
 @app.post("/api/upload")
 async def upload_paper(
-    title: str = Form(""), 
-    author: str = Form(""), 
-    field: str = Form(""), 
     file: UploadFile = File(...)
 ):
-    run_id = f"#RR-ING-{datetime.datetime.now().strftime('%H%M%S')}"
     content = await file.read()
+    arxiv_id = f"upload_{file.filename}_{int(datetime.now().timestamp())}"
     
-    active_tasks[run_id] = {"status": "Queued", "progress": 10}
-    await extract_queue.put({
-        "run_id": run_id,
-        "arxiv_id": file.filename,
-        "title": title,
-        "author": author,
-        "field": field,
-        "content": content
-    })
+    doc = fitz.open(stream=content, filetype="pdf")
+    text = ""
+    for i, page in enumerate(doc):
+        if i >= 2: break
+        text += page.get_text()
+
+    # Extract metadata / published_date from metadata if possible
+    meta = doc.metadata
+    pub_date = None
+    if meta.get("creationDate"):
+        # try parsing PDF date format D:YYYYMMDDHHmm
+        try:
+            d_str = meta["creationDate"]
+            cleaned = d_str.replace("D:", "").split("+")[0].split("Z")[0]
+            pub_date = datetime.strptime(cleaned[:8], "%Y%m%d")
+        except Exception:
+            pass
+
+    paper_dict = {
+        "arxiv_id": arxiv_id,
+        "title": meta.get("title") or file.filename,
+        "authors": meta.get("author") or "",
+        "abstract": "",
+        "pdf_text": text[:3000],
+        "summary": None, # leave NULL for later real summarization
+        "published_date": pub_date
+    }
+    storage.upsert_paper(paper_dict)
     
     return {
         "status": "ACCEPTED",
-        "message": f"Successfully queued {file.filename} for ingestion.",
-        "run_id": run_id
+        "message": f"Successfully uploaded {file.filename}.",
+        "arxiv_id": arxiv_id
     }
 
-import asyncio
-import fitz
 
-active_tasks = {}
-extract_queue = asyncio.Queue()
-summary_queue = asyncio.Queue()
+class PipelineRunRequest(BaseModel):
+    run_type: str = "NORMAL"
+    query: str = ""
 
-async def extraction_worker():
-    while True:
-        try:
-            task = await extract_queue.get()
-            run_id = task["run_id"]
-            arxiv_id = task["arxiv_id"]
-            content = task["content"]
-            
-            active_tasks[run_id]["progress"] = 30
-            active_tasks[run_id]["status"] = "Extracting Text"
-            
-            doc = fitz.open(stream=content, filetype="pdf")
-            text = ""
-            for i, page in enumerate(doc):
-                if i >= 2: break
-                text += page.get_text()
-            
-            paper = storage.get_paper_by_arxiv_id(arxiv_id)
-            if paper:
-                paper["pdf_text"] = text[:3000]
-                storage.upsert_paper(paper)
-            else:
-                storage.upsert_paper({"arxiv_id": arxiv_id, "title": task["title"] or arxiv_id, "authors": task["author"], "categories": task["field"], "pdf_text": text[:3000]})
-            
-            active_tasks[run_id]["progress"] = 60
-            active_tasks[run_id]["status"] = "Queuing Summary"
-            
-            await summary_queue.put({"run_id": run_id, "arxiv_id": arxiv_id, "text": text[:3000]})
-            extract_queue.task_done()
-        except Exception as e:
-            if run_id in active_tasks:
-                active_tasks[run_id]["status"] = f"Failed: {e}"
-                active_tasks[run_id]["progress"] = 100
-            extract_queue.task_done()
-
-async def summary_worker():
-    while True:
-        try:
-            task = await summary_queue.get()
-            run_id = task["run_id"]
-            arxiv_id = task["arxiv_id"]
-            text = task["text"]
-            
-            active_tasks[run_id]["progress"] = 80
-            active_tasks[run_id]["status"] = "Generating Summary"
-            
-            await asyncio.sleep(2) # Placeholder for AI
-            
-            if len(text) < 50:
-                storage.update_summary(arxiv_id, "STATUS_HOLD")
-                active_tasks[run_id]["status"] = "Summary Failed - Status Hold"
-            else:
-                summary = f"<summary>\nAI generated summary based on {len(text)} chars.\n</summary>\n<bullet points>\n- Point 1\n- Point 2\n</bullet points>\n<results/conclusion>\nConclusion here.\n</results/conclusion>"
-                storage.save_successful_summary(arxiv_id, summary)
-                active_tasks[run_id]["status"] = "Completed"
-                
-            active_tasks[run_id]["progress"] = 100
-            summary_queue.task_done()
-        except Exception:
-            storage.update_summary(arxiv_id, "STATUS_HOLD")
-            active_tasks[run_id]["status"] = f"Failed - Status Hold"
-            active_tasks[run_id]["progress"] = 100
-            summary_queue.task_done()
-
-from fastapi.responses import JSONResponse
-
-@app.on_event("startup")
-async def startup_event():
-    storage.cleanup_orphaned_runs()
-    asyncio.create_task(extraction_worker())
-    asyncio.create_task(summary_worker())
-
-@app.get("/api/pipeline")
-def get_pipeline():
-    needing_summary = storage.get_papers_needing_summary()
-    return {
-        "status": "RUNNING",
-        "pending_tasks": len(needing_summary),
-        "last_run": datetime.datetime.now().isoformat()
-    }
 
 @app.post("/api/pipeline/run")
-async def run_pipeline():
-    if storage.is_pipeline_running() or any(t.get("progress", 100) < 100 for t in active_tasks.values()):
+async def run_pipeline(req: PipelineRunRequest = None):
+    run_type = req.run_type if req else "NORMAL"
+    query = req.query if req else ""
+
+    if storage.is_pipeline_running():
         return JSONResponse(status_code=409, content={"status": "REJECTED", "message": "A pipeline sequence is already running"})
         
-    db_id = storage.create_run_log(status="Starting Ingestion...", notes="Full Ingestion sequence started")
-    run_id = str(db_id)
-    active_tasks[run_id] = {"status": "Starting Ingestion...", "progress": 0}
+    db_id = storage.create_run_log(status="Running", notes=f"Pipeline {run_type} run started", run_type=run_type, query_text=query)
     
-    async def _run_pipeline_bg(log_id: int, task_id: str):
+    async def _run_pipeline_bg(log_id: int):
         try:
             from ingestion.pipeline import IngestionPipeline
-            from ingestion.updater import UpdateChecker
-            from agent.summarizer import SummarizationAgent
-            from utils.event_bus import init_event_bus
-            import asyncio
-            
-            session = storage.get_session()
-            event_bus = init_event_bus(session)
-            event_bus.set_run_id(f"run_log_{log_id}")
-            
-            active_tasks[task_id]["status"] = "Running Ingestion Pipeline..."
-            active_tasks[task_id]["progress"] = 10
-            storage.update_run_log(log_id, status="Running Ingestion Pipeline...", notes="Running Ingestion Pipeline...")
-            
             pipeline = IngestionPipeline()
-            result = await asyncio.to_thread(pipeline.run, ["deep learning", "machine learning"])
-            
-            active_tasks[task_id]["status"] = "Checking for Updates..."
-            active_tasks[task_id]["progress"] = 60
-            storage.update_run_log(log_id, status="Checking for Updates...", notes="Checking for Updates...")
-            
-            summarizer = SummarizationAgent(storage)
-            updater = UpdateChecker(storage, summarizer)
-            await asyncio.to_thread(updater.check_for_updates)
-            
-            found = result.get("found", 0) if isinstance(result, dict) else 0
-            inserted = result.get("inserted", 0) if isinstance(result, dict) else 0
-            skipped = result.get("skipped", 0) if isinstance(result, dict) else 0
-            rejected = result.get("rejected", 0) if isinstance(result, dict) else 0
-            
-            active_tasks[task_id]["status"] = "Completed"
-            active_tasks[task_id]["progress"] = 100
-            storage.update_run_log(
-                log_id,
-                status="Completed",
-                papers_found=found,
-                papers_inserted=inserted,
-                papers_skipped=skipped,
-                papers_rejected=rejected,
-                notes="Ingestion sequence completed"
-            )
-            event_bus.emit(
-                event_type='run_completed',
-                correlation_id='system',
-                source='scheduler',
-                severity='INFO',
-                metadata={'status': 'Completed', 'run_id': f"run_log_{log_id}", 'result': result}
-            )
-            session.close()
+            await asyncio.to_thread(pipeline.run, run_type=run_type, query_text=query)
+            storage.update_run_log(log_id, status="Completed")
         except Exception as e:
-            active_tasks[task_id]["status"] = f"Failed: {e}"
-            active_tasks[task_id]["progress"] = 100
-            storage.update_run_log(log_id, status=f"Failed: {e}", notes=str(e))
-            try:
-                event_bus.emit(
-                    event_type='run_failed',
-                    correlation_id='system',
-                    source='scheduler',
-                    severity='ERROR',
-                    metadata={'error': str(e), 'run_id': f"run_log_{log_id}"}
-                )
-                session.close()
-            except Exception:
-                pass
-            
-    asyncio.create_task(_run_pipeline_bg(db_id, run_id))
-    return {"status": "ACCEPTED", "message": "Pipeline ingestion sequence triggered.", "run_id": run_id}
+            storage.update_run_log(log_id, status=f"Failed: {e}")
+
+    asyncio.create_task(_run_pipeline_bg(db_id))
+    return {"status": "STARTED", "run_id": str(db_id)}
+
 
 @app.post("/api/pipeline/repair")
-async def repair_pipeline():
-    if storage.is_pipeline_running() or any(t.get("progress", 100) < 100 for t in active_tasks.values()):
-        return JSONResponse(status_code=409, content={"status": "REJECTED", "message": "A pipeline sequence is already running"})
-        
-    db_id = storage.create_run_log(status="Starting Repair...", notes="Repair sequence started")
-    run_id = str(db_id)
-    active_tasks[run_id] = {"status": "Starting Repair...", "progress": 0}
+async def run_repair():
+    if storage.is_pipeline_running():
+        with storage.Session() as session:
+            from storage.models import RunLog
+            session.query(RunLog).filter(RunLog.status.in_(["Running", "Repairing"])).update({RunLog.status: "Completed"})
+            session.commit()
+    db_id = storage.create_run_log(status="Repairing", notes="Repair summaries started")
     
-    async def _run_repair_bg(log_id: int, task_id: str):
+    async def _run_repair_bg(log_id: int):
         try:
             from agent.summarizer import SummarizationAgent
-            from utils.event_bus import init_event_bus
-            import asyncio
-            
-            session = storage.get_session()
-            event_bus = init_event_bus(session)
-            event_bus.set_run_id(f"run_log_{log_id}")
-            
-            active_tasks[task_id]["status"] = "Repairing Missing Summaries..."
-            active_tasks[task_id]["progress"] = 20
-            storage.update_run_log(log_id, status="Repairing Missing Summaries...", notes="Repairing Missing Summaries...")
-            
-            summarizer = SummarizationAgent(storage)
-            repaired = await asyncio.to_thread(summarizer.repair_missing_summaries, storage)
-            
-            active_tasks[task_id]["status"] = "Completed"
-            active_tasks[task_id]["progress"] = 100
-            storage.update_run_log(
-                log_id,
-                status="Completed",
-                papers_updated=repaired or 0,
-                notes=f"Repaired {repaired} summaries"
-            )
-            event_bus.emit(
-                event_type='run_completed',
-                correlation_id='system',
-                source='scheduler',
-                severity='INFO',
-                metadata={'status': 'Completed', 'run_id': f"run_log_{log_id}", 'repaired': repaired}
-            )
-            session.close()
+            agent = SummarizationAgent(storage)
+            agent.repair_missing_summaries(storage)
+            storage.update_run_log(log_id, status="Completed")
         except Exception as e:
-            active_tasks[task_id]["status"] = f"Failed: {e}"
-            active_tasks[task_id]["progress"] = 100
-            storage.update_run_log(log_id, status=f"Failed: {e}", notes=str(e))
-            try:
-                event_bus.emit(
-                    event_type='run_failed',
-                    correlation_id='system',
-                    source='scheduler',
-                    severity='ERROR',
-                    metadata={'error': str(e), 'run_id': f"run_log_{log_id}"}
-                )
-                session.close()
-            except Exception:
-                pass
+            storage.update_run_log(log_id, status=f"Failed: {e}")
 
-    asyncio.create_task(_run_repair_bg(db_id, run_id))
-    return {"status": "ACCEPTED", "message": "Repair sequence triggered.", "run_id": run_id}
+    asyncio.create_task(_run_repair_bg(db_id))
+    return {"status": "STARTED", "run_id": str(db_id)}
+
 
 @app.get("/api/pipeline/history")
 def get_pipeline_history():
-    return {"history": storage.get_all_run_logs()}
+    logs = storage.get_all_run_logs(limit=20)
+    return {"history": logs}
+
 
 @app.get("/api/pipeline/progress/{run_id}")
 def get_pipeline_progress(run_id: str):
-    if run_id in active_tasks:
-        return active_tasks[run_id]
-    return {"status": "Not Found", "progress": 0}
-
-class SavedQueryRequest(BaseModel):
-    query_text: str
-
-@app.get("/api/queries")
-def get_queries():
-    return {
-        "queries": storage.get_saved_queries(),
-        "metrics": storage.get_saved_queries_metrics()
-    }
-
-@app.post("/api/queries")
-def add_query(req: SavedQueryRequest):
-    success = storage.add_saved_query(req.query_text)
-    if not success:
-        return {"status": "ERROR", "message": "Query already exists"}
-    return {"status": "SUCCESS", "message": "Query saved successfully"}
-
-@app.delete("/api/queries/{query_id}")
-def delete_query(query_id: int):
-    success = storage.delete_saved_query(query_id)
-    if not success:
-        return {"status": "ERROR", "message": "Query not found"}
-    return {"status": "SUCCESS", "message": "Query deleted successfully"}
+    with storage.Session() as session:
+        from storage.models import RunLog
+        log = None
+        if run_id.isdigit():
+            log = session.query(RunLog).filter(RunLog.id == int(run_id)).first()
+        else:
+            log = session.query(RunLog).filter(RunLog.run_id == run_id).first()
+        
+        if not log:
+            return {"status": "Completed", "progress": 100}
+        
+        status = log.status
+        progress = 100 if "Completed" in status or "Failed" in status else 50
+        return {"status": status, "progress": progress}

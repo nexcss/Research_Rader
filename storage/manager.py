@@ -4,6 +4,7 @@ from pathlib import Path
 
 try:
     import chromadb
+    from chromadb.utils import embedding_functions
 except ImportError:
     chromadb = None
 from sqlalchemy import create_engine, event
@@ -39,15 +40,52 @@ class StorageManager:
 
         Base.metadata.create_all(self.engine)
 
+        # Run SQL migration for audit triggers if present
+        sql_trigger_path = _PROJECT_ROOT / "storage" / "migrations" / "002_add_audit_triggers.sql"
+        if sql_trigger_path.exists():
+            try:
+                with open(sql_trigger_path, "r") as f:
+                    sql_script = f.read()
+                # Triggers contain BEGIN ... END; blocks, so the whole script
+                # must be executed at once instead of splitting on ";".
+                conn = self.engine.raw_connection()
+                try:
+                    conn.driver_connection.executescript(sql_script)
+                    conn.commit()
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+
+        # Run 003 migration for backfilling created_at
+        try:
+            import importlib
+            mod_003 = importlib.import_module("storage.migrations.003_backfill_created_at")
+            mod_003.migrate(db_path)
+        except Exception:
+            pass
+
         # Create sessionmaker
         self.Session = sessionmaker(bind=self.engine)
 
-        # Initialize ChromaDB (embedded, no server required)
-        self.client = chromadb.PersistentClient(path=chroma_path)
-        self.collection = self.client.get_or_create_collection(
-            name="paper_embeddings",
-            metadata={"hnsw:space": "cosine"}
-        )
+        # Initialize ChromaDB
+        if chromadb is not None:
+            self.client = chromadb.PersistentClient(path=chroma_path)
+            try:
+                ef = embedding_functions.SentenceTransformerEmbeddingFunction(model_name="all-MiniLM-L6-v2")
+                self.collection = self.client.get_or_create_collection(
+                    name="paper_embeddings",
+                    embedding_function=ef,
+                    metadata={"hnsw:space": "cosine"}
+                )
+            except Exception:
+                self.collection = self.client.get_or_create_collection(
+                    name="paper_embeddings",
+                    metadata={"hnsw:space": "cosine"}
+                )
+        else:
+            self.client = None
+            self.collection = None
 
     def get_session(self):
         """Get a new SQLAlchemy session."""
@@ -56,7 +94,7 @@ class StorageManager:
     def get_papers_missing_summaries(self) -> list[dict]:
         with self.Session() as session:
             papers = session.query(Paper).filter(
-                Paper.summary == None
+                (Paper.summary == None) | (Paper.summary == "")
             ).all()
             return [p.__dict__ for p in papers]
 
@@ -74,7 +112,7 @@ class StorageManager:
             paper = session.query(Paper).filter_by(arxiv_id=arxiv_id).first()
             if paper:
                 paper.summary = summary
-                paper.pdf_text = None
+                # Stop wiping pdf_text so Ask a Paper relies on it
                 paper.summary_updated_at = datetime.now(timezone.utc)
                 session.commit()
                 self.logger.info(f"Saved successful summary for {arxiv_id}")
@@ -90,30 +128,29 @@ class StorageManager:
         with self.Session() as session:
             arxiv_id = paper_dict["arxiv_id"]
 
-            # Check if paper exists
             existing = session.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
 
             if existing:
-                # Update existing paper (except id and created_at)
                 for key, value in paper_dict.items():
                     if key not in ["id", "created_at"]:
                         setattr(existing, key, value)
                 session.commit()
                 return False
             else:
-                # Insert new paper
                 paper = Paper(**paper_dict)
                 session.add(paper)
                 session.commit()
 
-                # Add embedding to ChromaDB
                 document = f"{paper_dict['title']} {paper_dict.get('abstract', '')}"
                 metadata = {"arxiv_id": arxiv_id, "title": paper_dict["title"]}
-                self.collection.add(
-                    ids=[arxiv_id],
-                    documents=[document],
-                    metadatas=[metadata]
-                )
+                try:
+                    self.collection.add(
+                        ids=[arxiv_id],
+                        documents=[document],
+                        metadatas=[metadata]
+                    )
+                except Exception:
+                    pass
 
                 return True
 
@@ -132,9 +169,13 @@ class StorageManager:
             paper = session.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
             return paper is not None
 
-    def create_run_log(self, status: str = "RUNNING", notes: str = None) -> int:
+    def create_run_log(self, status: str = "RUNNING", notes: str = None, run_type: str = "NORMAL", query_text: str = None, run_id: str = None) -> int:
+        import uuid
         with self.Session() as session:
             log = RunLog(
+                run_id=run_id or str(uuid.uuid4()),
+                run_type=run_type,
+                query_text=query_text,
                 status=status,
                 notes=notes,
                 run_at=datetime.now(timezone.utc)
@@ -202,17 +243,25 @@ class StorageManager:
         papers_updated=0,
         papers_skipped=0,
         papers_rejected=0,
-        notes=None
+        notes=None,
+        run_type="NORMAL",
+        query_text=None,
+        run_id=None
     ):
+        import uuid
         with self.Session() as session:
             log = RunLog(
+                run_id=run_id or str(uuid.uuid4()),
+                run_type=run_type,
+                query_text=query_text,
                 status=status,
                 papers_found=papers_found,
                 papers_inserted=papers_inserted,
                 papers_updated=papers_updated,
                 papers_skipped=papers_skipped,
                 papers_rejected=papers_rejected,
-                notes=notes
+                notes=notes,
+                run_at=datetime.now(timezone.utc)
             )
             session.add(log)
             session.commit()
@@ -229,12 +278,16 @@ class StorageManager:
             return [
                 {
                     "id": log.id,
+                    "run_id": log.run_id,
+                    "run_type": log.run_type or "NORMAL",
+                    "query_text": log.query_text,
                     "run_at": log.run_at,
                     "status": log.status,
                     "papers_found": log.papers_found,
                     "papers_inserted": log.papers_inserted,
                     "papers_updated": log.papers_updated,
                     "papers_skipped": log.papers_skipped,
+                    "papers_rejected": log.papers_rejected,
                     "notes": log.notes,
                 }
                 for log in logs
@@ -247,7 +300,9 @@ class StorageManager:
 
     def get_papers_needing_summary(self) -> list[dict]:
         with self.Session() as session:
-            papers = session.query(Paper).filter(Paper.summary == None).all()
+            papers = session.query(Paper).filter(
+                (Paper.summary == None) | (Paper.summary == "")
+            ).all()
             return [
                 {
                     "id": paper.id,
@@ -263,14 +318,16 @@ class StorageManager:
             ]
 
     def search_similar(self, query_text: str, n_results=5) -> list[dict]:
-        results = self.collection.query(
-            query_texts=[query_text],
-            n_results=n_results
-        )
+        try:
+            results = self.collection.query(
+                query_texts=[query_text],
+                n_results=n_results
+            )
+        except Exception:
+            return []
         if not results or not results.get("metadatas") or not results["metadatas"][0]:
             return []
 
-        # Combine metadata with distances
         metadatas = results["metadatas"][0]
         distances = results.get("distances", [[]])[0]
 
@@ -349,7 +406,6 @@ class StorageManager:
 
     def get_monthly_token_usage(self) -> int:
         from datetime import datetime
-        # Simple prefix match for the current month 'YYYY-MM'
         month_prefix = datetime.now().strftime("%Y-%m")
         with self.Session() as session:
             usages = session.query(TokenUsage).filter(TokenUsage.date.like(f"{month_prefix}%")).all()
@@ -365,37 +421,16 @@ class StorageManager:
                 result.append(p_dict)
             return result
 
-    def add_saved_query(self, query_text: str) -> bool:
-        from storage.models import SavedQuery
+    def get_summarized_count(self) -> int:
         with self.Session() as session:
-            existing = session.query(SavedQuery).filter(SavedQuery.query_text == query_text).first()
-            if existing:
-                return False
-            new_q = SavedQuery(query_text=query_text)
-            session.add(new_q)
-            session.commit()
-            return True
-
-    def get_saved_queries(self) -> list[dict]:
-        from storage.models import SavedQuery
-        with self.Session() as session:
-            queries = session.query(SavedQuery).all()
-            result = []
-            for q in queries:
-                q_dict = q.__dict__.copy()
-                q_dict.pop('_sa_instance_state', None)
-                result.append(q_dict)
-            return result
-
-    def delete_saved_query(self, query_id: int) -> bool:
-        from storage.models import SavedQuery
-        with self.Session() as session:
-            q = session.query(SavedQuery).filter(SavedQuery.id == query_id).first()
-            if q:
-                session.delete(q)
-                session.commit()
-                return True
-            return False
+            return session.query(Paper).filter(
+                Paper.summary != None,
+                Paper.summary != "",
+                Paper.summary != "STATUS_HOLD",
+                ~Paper.summary.like("%Point 1%"),
+                ~Paper.summary.like("%No summary%"),
+                ~Paper.summary.like("%fallback%")
+            ).count()
 
     def get_daily_ingestion(self, days: int = 14) -> list[dict]:
         from datetime import datetime, timedelta, timezone
@@ -419,26 +454,3 @@ class StorageManager:
                     "count": counts_by_date.get(d_str, 0)
                 })
             return result
-
-    def get_saved_queries_metrics(self) -> dict:
-        import time
-        from storage.models import SavedQuery
-        with self.Session() as session:
-            queries = session.query(SavedQuery).all()
-            total_tracks = len(queries)
-
-            start = time.perf_counter()
-            self.search_similar("test query", n_results=1)
-            latency_ms = max(1, round((time.perf_counter() - start) * 1000))
-
-            total_hits = 0
-            for q in queries:
-                matches = len(self.search_similar(q.query_text, n_results=10))
-                total_hits += matches
-
-            return {
-                "total_tracks": total_tracks,
-                "daily_hits": total_hits,
-                "latency_ms": latency_ms
-            }
-

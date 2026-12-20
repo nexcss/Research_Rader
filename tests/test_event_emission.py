@@ -6,6 +6,9 @@ from storage.manager import StorageManager
 from storage.log_manager import LogManager
 from storage.models import Event, AuditLog, Paper
 from datetime import datetime
+from pathlib import Path
+import tempfile
+import os
 
 def test_event_emission():
     """Test that events are created correctly."""
@@ -15,7 +18,6 @@ def test_event_emission():
     event_bus = EventBus(session)
     event_bus.set_run_id('test_run_001')
     
-    # Emit a test event
     event = event_bus.emit(
         event_type='test_event',
         correlation_id='test_correlation_123',
@@ -24,7 +26,6 @@ def test_event_emission():
         metadata={'test': True}
     )
     
-    # Verify it was stored
     stored = session.query(Event).filter(Event.id == event.id).first()
     assert stored is not None
     assert stored.event_type == 'test_event'
@@ -37,7 +38,6 @@ def test_event_search():
     session = storage.get_session()
     log_mgr = LogManager(session)
     
-    # Insert test event
     event_bus = EventBus(session)
     event_bus.set_run_id('search_test_run')
     
@@ -48,7 +48,6 @@ def test_event_search():
         metadata={'title': 'Test Paper'}
     )
     
-    # Search for it
     results = log_mgr.search_events(event_type='paper_discovered', source='arxiv')
     assert len(results) > 0
     assert results[0].event_type == 'paper_discovered'
@@ -56,23 +55,28 @@ def test_event_search():
 
 def test_audit_log_triggers():
     """Test audit log capturing paper insert/update."""
-    storage = StorageManager()
-    session = storage.get_session()
-    log_mgr = LogManager(session)
-    
-    arxiv_id = f"test_arxiv_{datetime.utcnow().timestamp()}"
-    paper = Paper(
-        arxiv_id=arxiv_id,
-        title="Trigger Test Paper",
-        authors="Test Author",
-        created_run_id="test_run_audit"
-    )
-    session.add(paper)
-    session.commit()
-    
-    # Check paper trace
-    trace = log_mgr.trace_paper(paper.id)
-    assert trace['paper_id'] == paper.id
-    assert len(trace['audit_changes']) > 0
-    assert trace['audit_changes'][0]['change_type'] == 'INSERT'
-    session.close()
+    db_fd, db_path = tempfile.mkstemp(suffix=".db")
+    os.close(db_fd)
+    with tempfile.TemporaryDirectory() as chroma_dir:
+        storage = StorageManager(db_path=db_path, chroma_path=chroma_dir)
+
+        session = storage.get_session()
+        log_mgr = LogManager(session)
+        
+        arxiv_id = f"test_arxiv_{datetime.utcnow().timestamp()}"
+        paper = Paper(
+            arxiv_id=arxiv_id,
+            title="Trigger Test Paper",
+            authors="Test Author",
+            created_run_id="test_run_audit"
+        )
+        session.add(paper)
+        session.commit()
+        
+        trace = log_mgr.trace_paper(paper.id)
+        assert trace['paper_id'] == paper.id
+        assert len(trace['audit_changes']) > 0
+        assert trace['audit_changes'][0]['change_type'] == 'INSERT'
+        session.close()
+    if os.path.exists(db_path):
+        os.remove(db_path)

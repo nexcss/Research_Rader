@@ -1,42 +1,54 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { API_BASE } from '../config';
 
-const NAV_LINKS = ['Dashboard', 'Papers', 'Pipeline', 'Ask AI', 'Queries'];
+const NAV_LINKS = ['Dashboard', 'Papers', 'Pipeline', 'Ask AI'];
 const NAV_PATHS: Record<string, string> = {
   Dashboard: '/dashboard', Papers: '/papers',
-  Pipeline: '/pipeline', 'Ask AI': '/ask', Queries: '/queries'
+  Pipeline: '/pipeline', 'Ask AI': '/ask'
 };
 
 const FEATURES = [
   {
     icon: 'description',
     title: 'STRUCTURED SUMMARIES',
-    body: 'No more fluff. Get methodology, results, and limitations in a standardized terminal-ready format.',
-    lines: ['> PARSING_METRICS...', '> SOTA_COMPARISON: POSITIVE', '> COMPUTE_EFFICIENCY: HIGH']
+    body: 'Each paper keeps its abstract, PDF text, and summary separately so summaries can be regenerated without losing source content.'
   },
   {
     icon: 'forum',
     title: 'GROUNDED AI CHAT',
-    body: 'Interrogate your library. Answers are directly linked to specific paper coordinates, ensuring 0% hallucination.',
-    demo: { q: 'Explain Eq. 4?', a: 'Equation 4 defines the Attention mechanism... [Ref: Vaswani et al.]' }
+    body: 'Ask questions about a stored paper. Answers are grounded in its stored abstract, summary, and PDF text, with conversation history.'
   },
   {
     icon: 'sync_alt',
-    title: 'REVISION TRACKING',
-    body: 'Monitor paper updates, errata, and version deltas. Stay ahead of the peer-review cycle with delta alerts.',
-    alert: 'CRITICAL_UPDATE: v2.01'
+    title: 'RUN HISTORY',
+    body: 'Every pipeline run is logged with its type, query, status, timing, and papers found, inserted, or skipped.'
   }
 ];
 
+type Stats = {
+  total_papers: number;
+  summarized: number;
+  this_week: number;
+  monthly_tokens: number;
+};
+
 export default function LandingPage() {
-  const [stats, setStats] = useState<any>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
 
   useEffect(() => {
-    fetch('http://localhost:8000/api/stats')
+    fetch(`${API_BASE}/api/stats`)
       .then(res => res.json())
       .then(data => setStats(data))
       .catch(() => {});
   }, []);
+
+  const ticker = [
+    { label: 'PAPERS_INDEXED', value: stats ? stats.total_papers.toLocaleString() : '—' },
+    { label: 'PAPERS_SUMMARIZED', value: stats ? stats.summarized.toLocaleString() : '—' },
+    { label: 'INGESTED_THIS_WEEK', value: stats ? stats.this_week.toLocaleString() : '—' },
+    { label: 'MONTHLY_TOKENS', value: stats ? stats.monthly_tokens.toLocaleString() : '—' }
+  ];
 
   return (
     <div className="min-h-screen bg-surface font-body-md">
@@ -44,28 +56,22 @@ export default function LandingPage() {
       <header className="fixed top-0 w-full z-50 bg-surface border-b-4 border-black flex items-center justify-between px-8 py-4">
         <Link to="/" className="flex items-center gap-3">
           <span className="font-black text-[20px] tracking-tight">ResearchRadar</span>
-          <span className="font-label-sm bg-black text-white px-2 py-1">ALPHA V.01</span>
         </Link>
         <nav className="hidden md:flex gap-1">
           {NAV_LINKS.map(l => (
             <Link key={l} to={NAV_PATHS[l]} className="px-3 py-1 font-label-sm uppercase neo-border-thin hover:bg-black hover:text-white transition-all">{l}</Link>
           ))}
         </nav>
-        <div className="flex items-center gap-4">
-          <button className="material-symbols-outlined p-2 hover:bg-secondary-container transition-colors">notifications</button>
-          <button className="material-symbols-outlined p-2 hover:bg-secondary-container transition-colors">settings</button>
-          <button className="material-symbols-outlined p-2 neo-border-thin hover:bg-black hover:text-white transition-all">account_circle</button>
-        </div>
       </header>
 
       <main className="pt-[72px]">
         {/* Hero */}
         <section className="border-b-4 border-black grid grid-cols-1 lg:grid-cols-2">
           <div className="p-12 lg:p-16 border-r-4 border-black flex flex-col justify-between min-h-[480px]">
-            <span className="font-label-sm opacity-60">[ SYSTEM_LOG: BOOT_SEQUENCE_COMPLETE ]</span>
+            <span className="font-label-sm opacity-60">[ RESEARCH PAPER WORKSPACE ]</span>
             <div>
               <h1 className="text-[80px] lg:text-[96px] font-black leading-none tracking-tight mb-6">ResearchRadar</h1>
-              <p className="font-body-lg max-w-md mb-8">Sovereign intelligence for AI/ML research. Track, summarize, and query the bleeding edge of innovation with neo-brutalist precision.</p>
+              <p className="font-body-lg max-w-md mb-8">Track, summarize, and query AI/ML research papers with a local library backed by SQLite and ChromaDB.</p>
               <Link to="/dashboard" className="inline-flex items-center gap-3 bg-black text-white font-black uppercase px-8 py-4 neo-border-thick neo-shadow-md hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all">
                 Launch Dashboard <span className="material-symbols-outlined">arrow_forward</span>
               </Link>
@@ -75,17 +81,27 @@ export default function LandingPage() {
             <div className="absolute inset-0 opacity-10" style={{backgroundImage: 'repeating-linear-gradient(0deg, #fff 0px, #fff 1px, transparent 1px, transparent 40px), repeating-linear-gradient(90deg, #fff 0px, #fff 1px, transparent 1px, transparent 40px)'}}></div>
             <div className="relative z-10 h-full flex flex-col justify-between">
               <div className="flex justify-between font-label-sm opacity-50">
-                <span>DATA_STREAM // PEER_23</span><span>NEURAL_LINK // ACTIVE</span>
+                <span>CORPUS_STATS</span><span>LIVE_API</span>
               </div>
-              <div className="text-center">
-                <p className="font-label-sm mb-2">[ REAL_TIME_LATENT_SPACE_VISUALIZATION ]</p>
-                <div className="inline-grid grid-cols-6 gap-1">
-                  {Array.from({length: 36}).map((_, i) => (
-                    <div key={i} className="w-8 h-8 border border-white opacity-20 hover:opacity-80 transition-all cursor-default" style={{opacity: Math.random() * 0.8 + 0.1}}></div>
-                  ))}
+              <div className="grid grid-cols-2 gap-6">
+                <div className="border border-white/30 p-6">
+                  <span className="font-label-sm opacity-50 block mb-2">TOTAL_PAPERS</span>
+                  <span className="text-[48px] font-black leading-none">{stats ? stats.total_papers.toLocaleString() : '—'}</span>
+                </div>
+                <div className="border border-white/30 p-6">
+                  <span className="font-label-sm opacity-50 block mb-2">SUMMARIZED</span>
+                  <span className="text-[48px] font-black leading-none">{stats ? stats.summarized.toLocaleString() : '—'}</span>
+                </div>
+                <div className="border border-white/30 p-6">
+                  <span className="font-label-sm opacity-50 block mb-2">THIS_WEEK</span>
+                  <span className="text-[48px] font-black leading-none">{stats ? stats.this_week.toLocaleString() : '—'}</span>
+                </div>
+                <div className="border border-white/30 p-6">
+                  <span className="font-label-sm opacity-50 block mb-2">TOKENS_THIS_MONTH</span>
+                  <span className="text-[48px] font-black leading-none">{stats ? stats.monthly_tokens.toLocaleString() : '—'}</span>
                 </div>
               </div>
-              <p className="font-label-sm opacity-50">COGNITIVE MAP V.4 &nbsp;|&nbsp; SYSTEM STATUS: ONLINE</p>
+              <p className="font-label-sm opacity-50">EMBEDDINGS: all-MiniLM-L6-v2 &nbsp;|&nbsp; STORE: SQLite + ChromaDB</p>
             </div>
           </div>
         </section>
@@ -97,13 +113,13 @@ export default function LandingPage() {
               <span className="material-symbols-outlined text-[32px]">schema</span>
               <span className="font-label-sm bg-black text-white px-2 py-1">01 / PIPELINE</span>
             </div>
-            <h2 className="text-[40px] font-black uppercase leading-tight">Scheduled Pipeline</h2>
-            <p className="font-body-md opacity-70 max-w-md">Automated ingestion of ArXiv, OpenReview, and GitHub. Set your keywords, define your filters, and let the radar scan the horizon 24/7.</p>
+            <h2 className="text-[40px] font-black uppercase leading-tight">Pipeline</h2>
+            <p className="font-body-md opacity-70 max-w-md">Run ingestion manually from the Pipeline tab. Choose a normal ingest or a topic search query, then follow progress and run history.</p>
             <Link to="/pipeline" className="self-start font-label-sm uppercase border-b-2 border-black hover:opacity-60 transition-opacity mt-2">Configure Pipeline →</Link>
           </div>
           <div className="border-l-4 border-black bg-black text-white p-8 flex flex-col gap-3">
-            {['TRANSFORMERS', 'DIFFUSION', 'LLM_ARCH', 'STABLE_DIFFUSION'].map((t, i) => (
-              <div key={t} className={`px-4 py-2 font-label-sm border border-white ${i < 3 ? 'opacity-100' : 'opacity-30'} hover:bg-white hover:text-black transition-all cursor-pointer`}>{t}</div>
+            {['NORMAL RUN', 'TOPIC QUERY', 'REPAIR SUMMARIES'].map((t) => (
+              <div key={t} className="px-4 py-2 font-label-sm border border-white hover:bg-white hover:text-black transition-all cursor-default">{t}</div>
             ))}
           </div>
         </section>
@@ -117,22 +133,6 @@ export default function LandingPage() {
                 <h3 className="font-label-sm uppercase font-black">{f.title}</h3>
               </div>
               <p className="font-body-md opacity-70">{f.body}</p>
-              {f.lines && (
-                <div className="font-label-sm space-y-1 bg-surface p-4 neo-border-thin">
-                  {f.lines.map(l => <div key={l} className="opacity-70">{l}</div>)}
-                </div>
-              )}
-              {f.demo && (
-                <div className="space-y-2">
-                  <div className="bg-black text-white font-label-sm px-3 py-2">{f.demo.q}</div>
-                  <div className="neo-border-thin bg-white font-label-sm px-3 py-2 opacity-70">{f.demo.a}</div>
-                </div>
-              )}
-              {f.alert && (
-                <div className="bg-red-100 neo-border-thin border-red-500 font-label-sm px-3 py-2 text-red-700 flex justify-between">
-                  <span>{f.alert}</span><span className="font-black">!</span>
-                </div>
-              )}
             </div>
           ))}
         </section>
@@ -140,32 +140,24 @@ export default function LandingPage() {
         {/* Stats Ticker */}
         <section className="border-b-4 border-black bg-black text-white">
           <div className="grid grid-cols-1 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-white/20">
-            {[
-              { label: 'PAPERS_INDEXED', value: stats ? stats.total_papers.toLocaleString() : '47' },
-              { label: 'PAPERS_SUMMARIZED', value: stats ? stats.summarized.toLocaleString() : '45' },
-              { label: 'INGESTED_THIS_WEEK', value: stats ? stats.this_week.toLocaleString() : '22' }
-            ].map(s => (
+            {ticker.map(s => (
               <div key={s.label} className="p-8 flex flex-col gap-2">
                 <span className="font-label-sm opacity-50">{s.label}</span>
                 <span className="text-[48px] font-black leading-none">{s.value}</span>
               </div>
             ))}
-            <div className="p-8 flex items-center justify-end">
-              <div className="flex items-center gap-3 font-label-sm">
-                <span className="w-3 h-3 bg-green-400"></span>
-                <span>SYSTEM_LIVE_STATUS_OK</span>
-              </div>
-            </div>
           </div>
         </section>
 
-        {/* Machine Methodology */}
+        {/* Methodology */}
         <section className="border-b-4 border-black grid grid-cols-1 lg:grid-cols-2">
           <div className="p-12 flex flex-col gap-6">
-            <h2 className="text-[56px] font-black uppercase leading-tight">The Machine<br/>Methodology</h2>
-            {[['01 / VECTOR SOVEREIGNTY', "We don't just store PDFs. We vector-map every semantic nuance, creating a high-dimensional atlas of human knowledge."],
-              ['02 / ZERO HALLUCINATION', 'Every AI answer is grounded in coordinates from your actual papers. No fabrication. No drift.'],
-              ['03 / SOVEREIGN DATA', 'Your library, your embeddings, your models. Run on-premise or in your private cloud.']].map(([h, b]) => (
+            <h2 className="text-[56px] font-black uppercase leading-tight">How It Works</h2>
+            {[
+              ['01 / VECTOR DEDUPLICATION', 'Papers are embedded with all-MiniLM-L6-v2 in ChromaDB. Near-duplicates are flagged using cosine similarity.'],
+              ['02 / GROUNDED ANSWERS', 'Ask a paper uses the stored abstract, summary, and PDF text as context and preserves the conversation history.'],
+              ['03 / LOCAL STORAGE', 'Papers, summaries, run logs, and audit entries live in a local SQLite database.']
+            ].map(([h, b]) => (
               <div key={h} className="border-b-2 border-black pb-4">
                 <h4 className="font-label-sm uppercase font-black mb-1">{h}</h4>
                 <p className="font-body-md opacity-70">{b}</p>
@@ -181,36 +173,25 @@ export default function LandingPage() {
 
         {/* CTA */}
         <section className="border-b-4 border-black p-16 text-center">
-          <h2 className="text-[64px] font-black uppercase leading-tight mb-4">Stop Reading.<br/>Start Knowing.</h2>
-          <p className="font-body-lg opacity-70 mb-10">Join the researchers using Radar to dominate their fields.</p>
+          <h2 className="text-[64px] font-black uppercase leading-tight mb-4">Open The Dashboard</h2>
+          <p className="font-body-lg opacity-70 mb-10">Browse your indexed papers, run the pipeline, or ask questions about a paper.</p>
           <div className="flex flex-wrap gap-4 justify-center">
-            <Link to="/dashboard" className="bg-black text-white font-black uppercase px-10 py-4 neo-border-thick neo-shadow-md hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all">ACCESS BETA</Link>
-            <button className="bg-white text-black font-black uppercase px-10 py-4 neo-border-thick neo-shadow-md hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all">DOCUMENTATION</button>
+            <Link to="/dashboard" className="bg-black text-white font-black uppercase px-10 py-4 neo-border-thick neo-shadow-md hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all">LAUNCH DASHBOARD</Link>
+            <Link to="/pipeline" className="bg-white text-black font-black uppercase px-10 py-4 neo-border-thick neo-shadow-md hover:translate-x-1 hover:translate-y-1 hover:shadow-none transition-all">OPEN PIPELINE</Link>
           </div>
         </section>
 
         {/* Footer */}
         <footer className="bg-black text-white border-t-4 border-black p-12">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div>
               <h3 className="font-black text-[18px] uppercase mb-3">ResearchRadar</h3>
-              <p className="font-body-md opacity-50 text-[14px] max-w-xs">The ultimate analytical shell for modern machine learning research. Designed for those who demand structural clarity in an era of chaos.</p>
-              <div className="flex gap-4 mt-6 font-label-sm opacity-50">
-                <button className="hover:opacity-100 transition-opacity">X</button>
-                <button className="hover:opacity-100 transition-opacity">GH</button>
-                <button className="hover:opacity-100 transition-opacity">IN</button>
-              </div>
+              <p className="font-body-md opacity-50 text-[14px] max-w-xs">A local research paper workspace: SQLite storage, ChromaDB embeddings, and grounded paper Q&amp;A.</p>
             </div>
             <div>
-              <h4 className="font-label-sm uppercase mb-4 opacity-50">Platform</h4>
+              <h4 className="font-label-sm uppercase mb-4 opacity-50">Pages</h4>
               <ul className="space-y-2 font-body-md text-[14px] opacity-70">
-                {['Dashboard', 'API Reference', 'CLI Tooling', 'Security'].map(l => <li key={l}><Link to="/dashboard" className="hover:opacity-100 transition-opacity">{l}</Link></li>)}
-              </ul>
-            </div>
-            <div>
-              <h4 className="font-label-sm uppercase mb-4 opacity-50">Legal</h4>
-              <ul className="space-y-2 font-body-md text-[14px] opacity-70">
-                {['Privacy Policy', 'Terms of Service', 'Data Governance'].map(l => <li key={l}><button className="hover:opacity-100 transition-opacity">{l}</button></li>)}
+                {NAV_LINKS.map(l => <li key={l}><Link to={NAV_PATHS[l]} className="hover:opacity-100 transition-opacity">{l}</Link></li>)}
               </ul>
             </div>
           </div>

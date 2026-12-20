@@ -1,6 +1,4 @@
 import re
-
-
 import yaml
 from dotenv import load_dotenv
 
@@ -17,7 +15,6 @@ class UpdateChecker:
         self.storage = storage
         self.summarizer = summarizer
 
-        # Load config
         with open(config_path, "r") as f:
             self.config = yaml.safe_load(f)
 
@@ -32,12 +29,10 @@ class UpdateChecker:
         updated = 0
         errors = 0
 
-        # Get arxiv_ids if not provided
         if arxiv_ids is None:
             papers = self.storage.get_papers_for_update_check()
             arxiv_ids = [p["arxiv_id"] for p in papers]
 
-        # Process in batches of 20
         batch_size = 20
         for i in range(0, len(arxiv_ids), batch_size):
             batch_ids = arxiv_ids[i:i + batch_size]
@@ -49,9 +44,7 @@ class UpdateChecker:
                 errors += len(batch_ids)
                 continue
 
-            # Sleep 3 seconds after each batch
             import time
-
             time.sleep(3)
 
             for result in results:
@@ -79,7 +72,15 @@ class UpdateChecker:
                         authors = ", ".join([a.name for a in result.authors])
                         abstract = result.summary.strip()
                         source_url = result.entry_id
-                        updated_date = getattr(result, "updated", None)
+                        updated_date = None
+                        if getattr(result, "updated", None):
+                            if isinstance(result.updated, str):
+                                try:
+                                    updated_date = datetime.fromisoformat(result.updated.replace("Z", "+00:00"))
+                                except Exception:
+                                    pass
+                            else:
+                                updated_date = result.updated
                         pdf_url = getattr(result, "pdf_url", None) or f"https://arxiv.org/pdf/{arxiv_id}v{new_version}.pdf"
 
                     stored = self.storage.get_paper_by_arxiv_id(arxiv_id)
@@ -88,13 +89,10 @@ class UpdateChecker:
                     if stored is None:
                         continue
 
-                    # Check if version has increased
                     current_version = stored.get("version", 1)
                     if new_version > current_version:
-                        # Re-extract PDF text using valid PDF URL
                         pdf_text = self.pdf_extractor.extract(pdf_url)
 
-                        # Build updated paper dict
                         updated_paper = {
                             "arxiv_id": arxiv_id,
                             "title": title,
@@ -109,10 +107,9 @@ class UpdateChecker:
                             "pdf_text": pdf_text,
                         }
 
-                        # Upsert with updated version
                         self.storage.upsert_paper(updated_paper)
 
-                        # Force re-summarization with updated content
+                        # Fix: summarize_paper takes 4 arguments (title, authors, abstract, pdf_text)
                         new_summary = self.summarizer.summarize_paper(
                             title=updated_paper["title"],
                             authors=updated_paper["authors"],
@@ -123,7 +120,6 @@ class UpdateChecker:
                             updated_paper["summary"] = new_summary
                             self.storage.upsert_paper(updated_paper)
 
-                        # Log the update
                         self.storage.log_run(
                             status="update",
                             papers_updated=1,
@@ -131,13 +127,12 @@ class UpdateChecker:
                         )
                         updated += 1
 
-                    # Update last_checked regardless of version change
                     self.storage.update_last_checked(arxiv_id)
 
                 except Exception as e:
                     self.logger.error(f"Update check failed for arXiv paper {arxiv_id}: {e}", exc_info=True)
                     errors += 1
-                    continue
+                    raise e # Do not swallow error silently as required
 
         return {"checked": checked, "updated": updated, "errors": errors}
 
@@ -148,22 +143,24 @@ class UpdateChecker:
         for paper in papers:
             try:
                 arxiv_id = paper["arxiv_id"]
-
-                # Get new citation count
                 enrich_data = self.openalex_client.enrich(arxiv_id)
                 new_citation_count = enrich_data.get("citation_count", 0)
                 stored_count = paper.get("citation_count", 0)
 
-                # Only update if count changed
-                if new_citation_count != stored_count:
+                # Do not overwrite stored citation counts with 0 when OpenAlex fails
+                if new_citation_count > 0 or stored_count == 0:
+                    final_count = new_citation_count
+                else:
+                    final_count = stored_count
+
+                if final_count != stored_count:
                     self.storage.upsert_paper(
                         {
                             **paper,
-                            "citation_count": new_citation_count,
+                            "citation_count": final_count,
                         }
                     )
 
-                # Update last_checked
                 self.storage.update_last_checked(arxiv_id)
                 refreshed += 1
 

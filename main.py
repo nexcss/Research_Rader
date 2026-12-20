@@ -124,9 +124,6 @@ def main():
         "--check-updates", action="store_true", help="Check for paper updates"
     )
     parser.add_argument(
-        "--daemon", action="store_true", help="Start the scheduler daemon"
-    )
-    parser.add_argument(
         "--repair", action="store_true", help="Run repair_missing_summaries() and exit"
     )
 
@@ -136,21 +133,6 @@ def main():
         run_now()
     elif args.check_updates:
         check_updates()
-    elif args.daemon:
-        from ingestion.scheduler import ResearchRadarScheduler
-        import requests
-
-        print("Checking ChromaDB connectivity...")
-        try:
-            requests.get("http://localhost:8001/api/v1/heartbeat", timeout=5).raise_for_status()
-            print("ChromaDB OK.")
-        except Exception as e:
-            print(f"Warning: ChromaDB connectivity check failed: {e}")
-
-        print(f"LLM Provider OK (URL: {os.getenv('LLM_BASE_URL')})")
-
-        scheduler = ResearchRadarScheduler()
-        scheduler.start()
     elif args.repair:
         storage = StorageManager()
         agent = SummarizationAgent(storage)
@@ -159,7 +141,7 @@ def main():
     else:
         # Default: just initialize storage and show usage
         StorageManager()
-        print("Storage initialized OK. Use --run-now, --check-updates, or --schedule.")
+        print("Storage initialized OK. Use --run-now, --check-updates, or --repair.")
 
 
 if __name__ == "__main__":
